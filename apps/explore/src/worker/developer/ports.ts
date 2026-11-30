@@ -21,6 +21,14 @@ export interface KeyGrant {
   orgStatus: OrganisationStatus
   /** Web origins that may use this key from a browser. Empty: server-side only. */
   allowedOrigins: string[]
+  /** Dataset ids this key may read. Empty: every dataset. */
+  allowedDatasets: string[]
+  /** Dataset ids withheld from this organisation or from everyone, with the reason shown to the caller. */
+  withheld: Record<string, string>
+  /** Calls allowed per calendar month for the organisation. */
+  monthlyQuota: number
+  /** Calls the organisation had made this month when the grant was read (up to a minute old). */
+  monthCalls: number
 }
 
 export interface KeyDirectory {
@@ -38,6 +46,8 @@ export interface Admission {
 
 export interface CallLimiter {
   admit(keyId: string, kind: EnvironmentKind): Promise<Admission>
+  /** Calls with no valid key, counted per caller address. */
+  admitAnonymous(address: string): Promise<Admission>
 }
 
 /** One API call, as metered. */
@@ -54,6 +64,11 @@ export interface ApiCall {
   /** Epoch milliseconds. */
   at: number
   ms: number
+  requestId: string
+  /** Path and query as called, without the origin. Never holds the key: keys travel in headers. */
+  path: string
+  /** Problem code when the call failed, else ''. */
+  code: string
 }
 
 export interface CallRecorder {
@@ -68,6 +83,8 @@ export interface Organisation {
   contactEmail: string
   status: OrganisationStatus
   createdAt: string
+  /** Calls per calendar month; null means the platform default. */
+  monthlyQuota?: number | null
 }
 
 export interface Environment {
@@ -93,6 +110,7 @@ export interface ApiKeySummary {
   replacedBy: string | null
   suspendedReason: string | null
   allowedOrigins: string[]
+  allowedDatasets: string[]
 }
 
 export interface NewKeyRow {
@@ -119,6 +137,8 @@ export interface Registry {
   addKey(key: NewKeyRow): Promise<void>
   renameKey(keyId: string, name: string): Promise<void>
   setKeyOrigins(keyId: string, origins: string[]): Promise<void>
+  setKeyDatasets(keyId: string, datasets: string[]): Promise<void>
+  setMonthlyQuota(orgId: string, quota: number | null): Promise<void>
   /** Rotation: the old key keeps working until `expiresAt`, and points at its replacement. */
   retireKey(keyId: string, expiresAt: string, replacedBy: string): Promise<void>
   revokeKey(keyId: string, at: string): Promise<void>
@@ -173,4 +193,93 @@ export type WebsiteVerdict = { ok: true; url: string } | { ok: false; reason: st
 export interface WebsiteCheck {
   /** Normalises the URL and confirms its host exists in public DNS. */
   check(input: string): Promise<WebsiteVerdict>
+}
+
+export type MemberRole = 'owner' | 'admin' | 'member'
+
+export interface Member {
+  email: string
+  orgId: string
+  role: MemberRole
+  status: 'invited' | 'active'
+  invitedBy: string
+  createdAt: string
+}
+
+/** Who belongs to an organisation, and in what role. */
+export interface Team {
+  membership(email: string): Promise<Member | null>
+  members(orgId: string): Promise<Member[]>
+  invite(member: Member): Promise<void>
+  activate(email: string): Promise<void>
+  setRole(email: string, role: MemberRole): Promise<void>
+  remove(email: string): Promise<void>
+  /** The new owner becomes owner, the old one admin, in one batch. */
+  transferOwnership(orgId: string, from: string, to: string): Promise<void>
+}
+
+export interface AuditEntry {
+  orgId: string
+  at: string
+  actor: string
+  action: string
+  target: string
+  detail: string
+}
+
+export interface AuditLog {
+  record(entry: AuditEntry): Promise<void>
+  recent(orgId: string, limit: number): Promise<AuditEntry[]>
+}
+
+export interface TermsRecord {
+  version: string
+  acceptedBy: string
+  acceptedAt: string
+}
+
+export interface TermsLedger {
+  latest(orgId: string): Promise<TermsRecord | null>
+  accept(orgId: string, record: TermsRecord): Promise<void>
+}
+
+export interface DatasetRule {
+  datasetId: string
+  /** '' withholds the dataset from everyone. */
+  orgId: string
+  reason: string
+  createdBy: string
+  createdAt: string
+}
+
+export interface DatasetRules {
+  all(): Promise<DatasetRule[]>
+  set(rule: DatasetRule): Promise<void>
+  remove(datasetId: string, orgId: string): Promise<void>
+}
+
+export interface LoggedRequest {
+  id: string
+  keyId: string
+  at: number
+  path: string
+  status: number
+  code: string
+  ms: number
+}
+
+export interface RequestLog {
+  recent(orgId: string, filter: { failedOnly: boolean; keyId?: string; limit: number }): Promise<LoggedRequest[]>
+  find(orgId: string, requestId: string): Promise<LoggedRequest | null>
+}
+
+/** Tells an organisation, once a month per level, that it is near or at its quota. */
+export interface QuotaNotifier {
+  crossed(orgId: string, month: string, level: 80 | 100, used: number, quota: number): Promise<void>
+}
+
+export interface BotCheck {
+  /** Public site key for the widget, or null when the check is switched off. */
+  readonly siteKey: string | null
+  verify(token: string | undefined, address: string): Promise<boolean>
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { cachedKeyDirectory, makeWebsiteCheck, normaliseWebsite } from './adapters'
 import { hashKey, keyFromRequest, generateKey, parseKey } from './keys'
-import { PORTAL_LIMITS, RATE_LIMITS } from './limits'
+import { ANONYMOUS_LIMIT, PORTAL_LIMITS, RATE_LIMITS } from './limits'
 import type { KeyGrant } from './ports'
 import { bearer, makeKit, register, unverified, verified, PORTAL } from '../testing/developerKit'
 import { readFileSync } from 'node:fs'
@@ -333,6 +333,7 @@ describe('adapters', () => {
     const binding = (name: string) => new RegExp(`"name": "${name}", "namespace_id": "\\d+", "simple": \\{ "limit": (\\d+), "period": (\\d+) \\}`).exec(config)
     expect(binding('API_RATE_LIVE')?.slice(1).map(Number)).toEqual([RATE_LIMITS.production.limit, RATE_LIMITS.production.windowSeconds])
     expect(binding('API_RATE_DEV')?.slice(1).map(Number)).toEqual([RATE_LIMITS.development.limit, RATE_LIMITS.development.windowSeconds])
+    expect(binding('API_RATE_ANON')?.slice(1).map(Number)).toEqual([ANONYMOUS_LIMIT.limit, ANONYMOUS_LIMIT.windowSeconds])
     expect(config).toContain(`"${new URL(PORTAL).hostname.replace('explore.', 'api.')}"`)
   })
 })

@@ -7,7 +7,7 @@
 // /v1/docs.md, and copied by the "Copy for your AI agent" button in the portal.
 
 import type { JsonObject } from '@developing-country/domain/json'
-import { RATE_LIMITS } from '../developer/limits'
+import { DEFAULT_MONTHLY_QUOTA, RATE_LIMITS } from '../developer/limits'
 import { ROWS_DEFAULT_LIMIT, ROWS_MAX_LIMIT, catalogue } from './datasets'
 import { PROBLEMS } from './problem'
 import { PORTAL_URL, ROUTES, openApiDocument } from './routes'
@@ -75,6 +75,8 @@ export function agentGuide(apiOrigin: string): string {
     '5. Page with `links.next` until it is `null`. Do not compute offsets yourself.',
     '6. Show the publisher and licence from `meta` wherever you show the data. Reading a dataset is not permission to republish it: check `licence.status`.',
     '7. On an error, branch on the `code` field. Do not parse `title` or `detail`.',
+    '8. For totals and averages use `/aggregate` instead of downloading rows and adding them up. For maps use `/features` with a `bbox`.',
+    `9. To keep a copy fresh, remember each dataset’s \`version\` and poll \`GET ${base}/changes?since=YYYY-MM-DD\` (or the keyless feed ${base}/changes.atom). Refetch only datasets whose \`version\` changed.`,
     '',
     '## Authentication',
     '',
@@ -87,7 +89,7 @@ export function agentGuide(apiOrigin: string): string {
     '',
     'A key is a client id and a token in one string: everything before the last underscore is the client id, the rest is the token. `curl -u CLIENT_ID:TOKEN` (HTTP Basic) also works. Keys starting `dc_dev_` are for development, `dc_live_` for production.',
     '',
-    `Limits: ${RATE_LIMITS.production.limit} calls a minute for a \`dc_live_\` key, ${RATE_LIMITS.development.limit} for a \`dc_dev_\` key. Over the limit the API answers \`429\` with a \`Retry-After\` header in seconds; wait that long and retry. Cache what you can: every \`200\` carries an \`ETag\`, and sending it back as \`If-None-Match\` returns \`304\` with no body.`,
+    `Limits: ${RATE_LIMITS.production.limit} calls a minute for a \`dc_live_\` key, ${RATE_LIMITS.development.limit} for a \`dc_dev_\` key. Over the limit the API answers \`429 rate_limited\` with a \`Retry-After\` header in seconds; wait that long and retry. Each organisation also has a monthly quota of ${DEFAULT_MONTHLY_QUOTA.toLocaleString('en-GB')} calls (\`X-Quota-Limit\` and \`X-Quota-Used\` on every response); past it the answer is \`429 quota_exceeded\` until the first of next month, so do not retry in a loop. Cache what you can: every \`200\` carries an \`ETag\`, and sending it back as \`If-None-Match\` returns \`304\` with no body.`,
     '',
     '## Response envelope',
     '',
@@ -136,6 +138,21 @@ export function agentGuide(apiOrigin: string): string {
     `At most 8 filters per request. \`limit\` defaults to ${ROWS_DEFAULT_LIMIT} and may be up to ${ROWS_MAX_LIMIT}. An unknown parameter is a \`400\` whose body lists \`valid_fields\`. Range filters work on numbers, years and periods, not on text. Values are case-sensitive.`,
     '',
     'For CSV add `.csv` to the rows path or send `Accept: text/csv`. The CSV has a header row of field ids and no comment lines; the total, licence and version are in the `X-Total-Count`, `X-Licence-Status` and `X-Dataset-Version` headers, and the next page is in the `Link` header.',
+    '',
+    '## Totals and maps',
+    '',
+    '```bash',
+    '# One row per year: how many rows, and the mean of a measure',
+    `curl -H "Authorization: Bearer $DC_API_KEY" "${base}/datasets/ccpi-monthly/aggregate?count=true&mean=headline_index&period.gte=2024-01"`,
+    '',
+    '# Map features inside a box (west,south,east,north), as GeoJSON',
+    `curl -H "Authorization: Bearer $DC_API_KEY" "${base}/datasets/metro/features?bbox=79.8,6.85,79.95,7.0"`,
+    '',
+    '# The 10 features nearest a point, properties only',
+    `curl -H "Authorization: Bearer $DC_API_KEY" "${base}/datasets/metro/features?near=79.85,6.93&limit=10&geometry=false"`,
+    '```',
+    '',
+    'Aggregate output columns are the `group_by` fields, then `count`, then `<function>_<field>` such as `sum_population`. A field can be summed only if the dataset declares it summable; rates, shares and indexes cannot, and asking returns `400 invalid_query` explaining why. Features come back as a GeoJSON `FeatureCollection` with `meta` and `links` added; datasets that list `layers` on their description support it.',
     '',
     '## A complete example',
     '',

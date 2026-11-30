@@ -67,7 +67,9 @@
   // Counters are approximate and kept per Cloudflare location.
   "ratelimits": [
     { "name": "API_RATE_LIVE", "namespace_id": "2601", "simple": { "limit": 600, "period": 60 } },
-    { "name": "API_RATE_DEV", "namespace_id": "2602", "simple": { "limit": 120, "period": 60 } }
+    { "name": "API_RATE_DEV", "namespace_id": "2602", "simple": { "limit": 120, "period": 60 } },
+    // Calls without a valid key, per caller address.
+    { "name": "API_RATE_ANON", "namespace_id": "2603", "simple": { "limit": 60, "period": 60 } }
   ],
   // Verification email for the developer portal (Cloudflare Email Sending).
   "send_email": [{ "name": "EMAIL" }],

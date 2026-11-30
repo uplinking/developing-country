@@ -3,8 +3,8 @@
 // the binding it wraps; none reads `env`.
 
 import type { EnvironmentKind } from './keys'
-import { PORTAL_LIMITS, RATE_LIMITS } from './limits'
-import type { Admission, ApiCall, CallLimiter, CallRecorder, KeyDirectory, KeyGrant, Mail, Mailer, WebsiteCheck, WebsiteVerdict } from './ports'
+import { ANONYMOUS_LIMIT, PORTAL_LIMITS, RATE_LIMITS } from './limits'
+import type { Admission, ApiCall, BotCheck, CallLimiter, CallRecorder, KeyDirectory, KeyGrant, Mail, Mailer, QuotaNotifier, WebsiteCheck, WebsiteVerdict } from './ports'
 
 /** The Workers Rate Limiting binding: approximate, per Cloudflare location, no remaining count. */
 export interface RateLimitBinding {
@@ -18,33 +18,40 @@ export interface RateLimitBinding {
  */
 export function makeMemoryLimiter(now: () => number, limits: Record<EnvironmentKind, { limit: number; windowSeconds: number }> = RATE_LIMITS): CallLimiter {
   const windows = new Map<string, { window: number; count: number }>()
+  const count = (key: string, limit: number, windowSeconds: number): Admission => {
+    const window = Math.floor(now() / (windowSeconds * 1000))
+    const current = windows.get(key)
+    const used = current && current.window === window ? current.count + 1 : 1
+    windows.set(key, { window, count: used })
+    if (windows.size > 10_000) windows.clear()
+    return { allowed: used <= limit, limit, windowSeconds, remaining: Math.max(0, limit - used) }
+  }
   return {
-    async admit(keyId, kind): Promise<Admission> {
-      const { limit, windowSeconds } = limits[kind]
-      const window = Math.floor(now() / (windowSeconds * 1000))
-      const current = windows.get(keyId)
-      const count = current && current.window === window ? current.count + 1 : 1
-      windows.set(keyId, { window, count })
-      if (windows.size > 10_000) windows.clear()
-      return { allowed: count <= limit, limit, windowSeconds, remaining: Math.max(0, limit - count) }
-    },
+    admit: async (keyId, kind) => count(`key:${keyId}`, limits[kind].limit, limits[kind].windowSeconds),
+    admitAnonymous: async (address) => count(`ip:${address}`, ANONYMOUS_LIMIT.limit, ANONYMOUS_LIMIT.windowSeconds),
   }
 }
 
-export function makeBindingLimiter(bindings: Partial<Record<EnvironmentKind, RateLimitBinding>>, fallback: CallLimiter): CallLimiter {
+export function makeBindingLimiter(bindings: Partial<Record<EnvironmentKind | 'anonymous', RateLimitBinding>>, fallback: CallLimiter): CallLimiter {
+  // A limiter fault must not take the API down with it: on error, let the call through.
+  const ask = async (binding: RateLimitBinding, key: string, limit: number, windowSeconds: number): Promise<Admission> => {
+    try {
+      const { success } = await binding.limit({ key })
+      return { allowed: success, limit, windowSeconds }
+    } catch (error) {
+      console.error('api_rate_limit_failed', error)
+      return { allowed: true, limit, windowSeconds }
+    }
+  }
   return {
-    async admit(keyId, kind): Promise<Admission> {
+    async admit(keyId, kind) {
       const binding = bindings[kind]
       if (!binding) return fallback.admit(keyId, kind)
-      const { limit, windowSeconds } = RATE_LIMITS[kind]
-      try {
-        const { success } = await binding.limit({ key: keyId })
-        return { allowed: success, limit, windowSeconds }
-      } catch (error) {
-        // A limiter fault must not take the API down with it.
-        console.error('api_rate_limit_failed', error)
-        return { allowed: true, limit, windowSeconds }
-      }
+      return ask(binding, keyId, RATE_LIMITS[kind].limit, RATE_LIMITS[kind].windowSeconds)
+    },
+    async admitAnonymous(address) {
+      if (!bindings.anonymous) return fallback.admitAnonymous(address)
+      return ask(bindings.anonymous, address, ANONYMOUS_LIMIT.limit, ANONYMOUS_LIMIT.windowSeconds)
     },
   }
 }
@@ -64,7 +71,7 @@ export function makeAnalyticsRecorder(dataset: AnalyticsBinding | undefined): Ca
       if (!dataset) return
       dataset.writeDataPoint({
         indexes: [call.orgId || 'anonymous'],
-        blobs: [call.keyId, call.orgId, call.environmentId, call.kind, call.endpoint, call.dataset.slice(0, 96), String(call.status)],
+        blobs: [call.keyId, call.orgId, call.environmentId, call.kind, call.endpoint, call.dataset.slice(0, 96), String(call.status), call.code, call.requestId.slice(0, 64)],
         doubles: [call.ms, call.status],
       })
     },
@@ -222,6 +229,66 @@ export function makeWebsiteCheck(resolve: (url: string, init: RequestInit) => Pr
         /* resolver unavailable: accept on syntax alone */
       }
       return verdict
+    },
+  }
+}
+
+/**
+ * Quota warnings by email: once per organisation, month and level. `claim`
+ * records that a warning is being sent and answers false if it already was;
+ * `contact` finds where to send it.
+ */
+export function makeQuotaNotifier(deps: {
+  mailer: Mailer
+  claim: (orgId: string, month: string, level: number) => Promise<boolean>
+  contact: (orgId: string) => Promise<{ name: string; email: string } | null>
+  portalUrl: string
+}): QuotaNotifier {
+  return {
+    async crossed(orgId, month, level, used, quota) {
+      if (!deps.mailer.configured) return
+      if (!(await deps.claim(orgId, month, level))) return
+      const org = await deps.contact(orgId)
+      if (!org) return
+      const figures = `${used.toLocaleString('en-GB')} of ${quota.toLocaleString('en-GB')} calls`
+      const subject = level === 100 ? 'Your developing-country.org API quota is used up' : 'You have used 80% of your developing-country.org API quota'
+      const body =
+        level === 100
+          ? `${org.name} has used its monthly API quota (${figures} in ${month}). Further calls get 429 quota_exceeded until the first of next month (UTC). If you need more, reply to this email and tell us what you are building.`
+          : `${org.name} has used ${figures} this month (${month}). At 100% further calls get 429 quota_exceeded until the first of next month (UTC). If you expect to need more, reply to this email and tell us what you are building.`
+      const text = `${body}\n\nUsage: ${deps.portalUrl}/usage\n\nDeveloping Country`
+      await deps.mailer.send({ to: org.email, subject, text, html: `<p>${body}</p><p><a href="${deps.portalUrl}/usage">See your usage</a></p><p>Developing Country</p>` })
+    },
+  }
+}
+
+/**
+ * Cloudflare Turnstile, checked when an organisation registers. Switched off
+ * (every check passes) until both keys are set, so nothing breaks before the
+ * widget exists.
+ */
+export function makeBotCheck(siteKey: string | undefined, secret: string | undefined, post: (url: string, init: RequestInit) => Promise<Response> = fetch): BotCheck {
+  const site = siteKey?.trim()
+  const key = secret?.trim()
+  if (!site || !key) return { siteKey: null, verify: async () => true }
+  return {
+    siteKey: site,
+    async verify(token, address) {
+      if (!token) return false
+      try {
+        const response = await post('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ secret: key, response: token, remoteip: address }),
+          signal: AbortSignal.timeout(5000),
+        })
+        const result = (await response.json()) as { success?: boolean }
+        return result.success === true
+      } catch (error) {
+        // The check exists to stop bots; if Cloudflare cannot be reached, a real person should not be locked out.
+        console.error('bot_check_unreachable', error)
+        return true
+      }
     },
   }
 }

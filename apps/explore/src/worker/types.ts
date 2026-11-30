@@ -55,6 +55,11 @@ export interface Env {
   // src/worker/developer/limits.ts. Unbound locally: an in-memory limiter runs.
   API_RATE_LIVE?: RateLimitBinding
   API_RATE_DEV?: RateLimitBinding
+  // Calls without a valid key, per caller address.
+  API_RATE_ANON?: RateLimitBinding
+  // Cloudflare Turnstile for organisation registration. Both unset: no check.
+  TURNSTILE_SITE_KEY?: string
+  TURNSTILE_SECRET_KEY?: string
   // Raw call log, one point per API call (scripts/api-usage.sql).
   API_USAGE?: AnalyticsEngineDataset
   // Cloudflare Email Sending, for verification email. With PORTAL_EMAIL_FROM

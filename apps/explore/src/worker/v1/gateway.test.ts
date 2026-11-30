@@ -163,7 +163,8 @@ describe('/v1 metering', () => {
     // The raw log also keeps the keyless 401, under the "anonymous" index.
     expect(kit.points).toHaveLength(5)
     expect(kit.points.at(-1)).toMatchObject({ indexes: ['anonymous'], doubles: [expect.any(Number), 401] })
-    expect(kit.points[1]!.blobs).toEqual([key.id, org.orgId, org.environments.production, 'production', 'datasets.rows', 'ccpi-monthly', '200'])
+    expect(kit.points[1]!.blobs).toEqual([key.id, org.orgId, org.environments.production, 'production', 'datasets.rows', 'ccpi-monthly', '200', '', expect.any(String)])
+    expect(kit.points[3]!.blobs![7]).toBe('unknown_dataset')
   })
 
   test('a refused key is still rate limited, and a key-lookup fault is a problem, not a crash', async () => {
@@ -398,6 +399,9 @@ describe('OpenAPI document', () => {
       // Archived tables need a date window; their own test covers them.
       if (dataset.kind === 'table' && !dataset.id.startsWith('electricity-generation-')) await check(`/v1/datasets/${dataset.id}/rows?limit=3`, 'RowList')
     }
+    await check('/v1/datasets/ccpi-monthly/aggregate?count=true&max=headline_index', 'RowList')
+    await check('/v1/datasets/metro/features?limit=3', 'FeatureCollection')
+    await check('/v1/changes?limit=5', 'ChangeList')
     const refused = await kit.api('/v1/datasets')
     expect(violations({ $ref: '#/components/schemas/Problem' }, await refused.json(), document)).toEqual([])
   })
