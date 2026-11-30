@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import type { MapSession } from './session'
+import type { EmailBinding, RateLimitBinding } from './developer/adapters'
 
 export interface Env {
   DATASETS?: R2Bucket
@@ -49,6 +50,22 @@ export interface Env {
   // Domain-verification token from OpenAI's plugin submission portal, served
   // as plain text at /.well-known/openai-apps-challenge. Public, not a secret.
   OPENAI_APPS_CHALLENGE?: string
+  // Keyed data API (/v1) and developer portal. See docs/DEVELOPER_API.md.
+  // Per-key rate limits; the numbers live in wrangler.jsonc and must match
+  // src/worker/developer/limits.ts. Unbound locally: an in-memory limiter runs.
+  API_RATE_LIVE?: RateLimitBinding
+  API_RATE_DEV?: RateLimitBinding
+  // Raw call log, one point per API call (scripts/api-usage.sql).
+  API_USAGE?: AnalyticsEngineDataset
+  // Cloudflare Email Sending, for verification email. With PORTAL_EMAIL_FROM
+  // unset or the binding absent, no email is sent and the portal says so.
+  EMAIL?: EmailBinding
+  PORTAL_EMAIL_FROM?: string
+  // Comma-separated account emails allowed into the portal's owner view.
+  // Unset: nobody. Set as a secret so the addresses stay out of the repo.
+  DEVELOPER_PORTAL_OWNERS?: string
+  // Public base of the keyed API. Requests on this host get the API only.
+  API_PUBLIC_ORIGIN?: string
 }
 
 export interface Identity {

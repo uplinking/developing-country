@@ -6,7 +6,11 @@
   "compatibility_date": "2026-08-25",
   "compatibility_flags": ["nodejs_compat"],
   "routes": [
-    { "pattern": "explore.developing-country.org", "custom_domain": true }
+    { "pattern": "explore.developing-country.org", "custom_domain": true },
+    // The keyed data API (/v1). Requests on this host reach the API only
+    // (src/worker/developer/compose.ts). Cloudflare creates the DNS record and
+    // certificate on the first deploy that includes this line.
+    { "pattern": "api.developing-country.org", "custom_domain": true }
   ],
   // Off: a *.workers.dev origin would serve the same Worker outside the zone's
   // WAF and rate-limit rules. The custom domain is the only public address.
@@ -15,7 +19,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/.well-known/*", "/api/*", "/mcp", "/mcp/*", "/tiles/*", "/xyz/*"]
+    "run_worker_first": ["/.well-known/*", "/api/*", "/mcp", "/mcp/*", "/tiles/*", "/xyz/*", "/v1", "/v1/*"]
   },
   "r2_buckets": [
     { "binding": "DATASETS", "bucket_name": "developing-country-data" },
@@ -46,8 +50,23 @@
     // VIEW_EDITOR_EMAILS var or secret (comma-separated; unset here) get the
     // editor limit; per-owner total view and byte caps are unchanged.
     "VIEW_HOURLY_LIMIT": "5",
-    "VIEW_EDITOR_HOURLY_LIMIT": "60"
+    "VIEW_EDITOR_HOURLY_LIMIT": "60",
+    // Keyed data API and developer portal (docs/DEVELOPER_API.md).
+    "API_PUBLIC_ORIGIN": "https://api.developing-country.org",
+    // Sender of verification email. The domain must be onboarded to Cloudflare
+    // Email Sending first; until then no email is sent and the portal says so.
+    "PORTAL_EMAIL_FROM": "developers@developing-country.org"
+    // DEVELOPER_PORTAL_OWNERS (comma-separated emails) is a secret: it gates
+    // the owner view. Unset means nobody can open it.
   },
+  // Per-key limits for /v1. The numbers must match src/worker/developer/limits.ts.
+  // Counters are approximate and kept per Cloudflare location.
+  "ratelimits": [
+    { "name": "API_RATE_LIVE", "namespace_id": "2601", "simple": { "limit": 600, "period": 60 } },
+    { "name": "API_RATE_DEV", "namespace_id": "2602", "simple": { "limit": 120, "period": 60 } }
+  ],
+  // Verification email for the developer portal (Cloudflare Email Sending).
+  "send_email": [{ "name": "EMAIL" }],
   "observability": {
     "enabled": true,
     // Sampled traces show every D1, R2 and asset call inside a request, including
@@ -57,7 +76,9 @@
   // Per-tool MCP metrics (src/worker/analytics.ts). The dataset is created on
   // first write; query it with scripts/mcp-metrics.sql.
   "analytics_engine_datasets": [
-    { "binding": "ANALYTICS", "dataset": "developing_country_mcp" }
+    { "binding": "ANALYTICS", "dataset": "developing_country_mcp" },
+    // One point per /v1 call (scripts/api-usage.sql). Created on first write.
+    { "binding": "API_USAGE", "dataset": "developing_country_api" }
   ],
   "durable_objects": {
     "bindings": [{ "name": "SESSIONS", "class_name": "MapSession" }]

@@ -39,6 +39,7 @@ import { mcp } from '@better-auth/mcp'
 import { createCimdFetch, parseAllowedHosts } from './cimdFetch'
 import { isSigningKeyDecryptError, JWT_SIGNING_ALG, reportUndecryptableSigningKey } from './jwksHealth'
 import type { Env } from './types'
+import { portalMailer, verificationMail } from './developer/mail'
 
 /**
  * Table names for the OAuth provider's models. Two of the provider's tables
@@ -149,6 +150,16 @@ function buildAuth(env: Env) {
       // sender is wired (v4) to require verification.
       requireEmailVerification: false,
     },
+    // Verification email is sent only when someone asks for it (the developer
+    // portal does, before it issues API keys). Sign-up and sign-in on the
+    // explorer and MCP are unchanged: no email on sign-up, none required.
+    emailVerification: {
+      sendOnSignUp: false,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        await portalMailer(env).send(verificationMail(user.email, url))
+      },
+    },
     socialProviders: buildSocialProviders(env),
     // Cookie OAuth state — Workers-safe. The database strategy writes a
     // verification row on every /sign-in/social; that path was hanging the
@@ -188,6 +199,7 @@ function buildAuth(env: Env) {
         '/sign-in/email': { window: 60, max: 5 },
         '/sign-up/email': { window: 60, max: 5 },
         '/sign-in/social': { window: 60, max: 20 },
+        '/send-verification-email': { window: 300, max: 3 },
       },
     },
     // The jwt plugin's /token route would hand out session JWTs signed with the

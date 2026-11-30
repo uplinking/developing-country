@@ -27,6 +27,17 @@ async function boot() {
     createRoot(root).render(<StrictMode><BrandPlayground /></StrictMode>)
     return
   }
+  const developerMatch = new RegExp(`^${escapedBase}/developers(?:/(usage|quickstart|reference|owner))?/?$`).exec(window.location.pathname)
+  if (developerMatch) {
+    document.body.classList.add('document-scroll')
+    const { default: DeveloperPortal, pageOf } = await import('./developer/DeveloperPortal.tsx')
+    createRoot(root).render(
+      <StrictMode>
+        <DeveloperPortal initialPage={pageOf(window.location.pathname)} />
+      </StrictMode>,
+    )
+    return
+  }
   const viewMatch = new RegExp(`^${escapedBase}/views/([^/?#]+)/?$`).exec(window.location.pathname)
   if (viewMatch) {
     const { default: LiveViewPage } = await import('./views/LiveViewPage.tsx')

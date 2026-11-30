@@ -7,4 +7,6 @@ Disallow: /mcp
 # another URL. Scripts fetch these directly; crawlers only repeat the same rows.
 # The tables' own pages on developing-country.org/data are the ones to index.
 Disallow: /api/tables/
+# The keyed data API answers crawlers with 401; its reference is /developers/reference.
+Disallow: /v1/
 Allow: /

@@ -139,6 +139,15 @@ is one, the dataset page and the access date:
 Also credit the publisher the way its terms ask (`reuse.attribution`), and
 cite the original publication listed under `sources` when you quote a figure.
 
+## Building an app
+
+The routes above need no key and suit a script or a notebook. Apps and
+services should use the versioned, keyed API at
+`https://api.developing-country.org/v1`: JSON as well as CSV, paging, problem
+details for errors and an OpenAPI document. It is free; keys come from the
+developer portal at <https://explore.developing-country.org/developers>. See
+[DEVELOPER_API.md](DEVELOPER_API.md).
+
 ## Beyond tables
 
 Spatial layers, aggregation and saved charts are available through the MCP
