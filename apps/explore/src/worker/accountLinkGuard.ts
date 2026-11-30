@@ -14,6 +14,11 @@
 //
 // Runs from Better Auth's `account.create.before` hook, which fires before the
 // link marks the email as confirmed.
+//
+// Accounts created before the cutoff (ACCOUNT_LINK_GUARD_FROM) are left alone.
+// Until the developer portal shipped nobody could confirm an email, so every
+// earlier password account is "unconfirmed"; resetting those would sign honest
+// beta users out and delete passwords they have no way to reset.
 
 /** Tables whose rows give access as a user, keyed by "userId". */
 export const ACCESS_TABLES = [
@@ -34,14 +39,30 @@ export interface LinkedAccount {
 }
 
 /**
+ * Whether an account created at `createdAt` is covered. With no cutoff, or one
+ * that is not a date, every account is: a mistyped setting must not switch the
+ * protection off.
+ */
+export function appliesTo(createdAt: string | number, from: string | undefined): boolean {
+  const cutoff = from?.trim() ? Date.parse(from.trim()) : Number.NaN
+  if (Number.isNaN(cutoff)) return true
+  const created = new Date(createdAt).getTime()
+  return Number.isNaN(created) || created >= cutoff
+}
+
+/**
  * Call before a provider account is attached to a user. Returns true when the
  * user's email was unconfirmed and their earlier access was discarded.
  */
-export async function discardUnconfirmedAccess(db: D1Database, account: LinkedAccount): Promise<boolean> {
+export async function discardUnconfirmedAccess(db: D1Database, account: LinkedAccount, options: { from?: string } = {}): Promise<boolean> {
   if (account.providerId === 'credential') return false
-  const user = await db.prepare('SELECT "emailVerified" FROM "user" WHERE "id" = ?1').bind(account.userId).first<{ emailVerified: number | boolean }>()
+  const user = await db
+    .prepare('SELECT "emailVerified", "createdAt" FROM "user" WHERE "id" = ?1')
+    .bind(account.userId)
+    .first<{ emailVerified: number | boolean; createdAt: string | number }>()
   // No row: a new user is being created by this very sign-in. Confirmed: the password is theirs.
   if (!user || user.emailVerified) return false
+  if (!appliesTo(user.createdAt, options.from)) return false
   await db.batch([
     db.prepare(`DELETE FROM "account" WHERE "userId" = ?1 AND "providerId" = 'credential'`).bind(account.userId),
     ...ACCESS_TABLES.map((table) => db.prepare(`DELETE FROM "${table}" WHERE "userId" = ?1`).bind(account.userId)),

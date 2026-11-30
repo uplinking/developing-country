@@ -181,12 +181,13 @@ function buildAuth(env: Env) {
     },
     // Linking above trusts the provider, not the local account. Whatever was
     // set up while the address was unconfirmed (a password, sessions, MCP
-    // grants) is dropped as the provider is attached. See accountLinkGuard.ts.
+    // grants) is dropped as the provider is attached, for accounts created on
+    // or after ACCOUNT_LINK_GUARD_FROM. See accountLinkGuard.ts.
     databaseHooks: {
       account: {
         create: {
           before: async (account) => {
-            await discardUnconfirmedAccess(env.DB, { providerId: account.providerId, userId: account.userId })
+            await discardUnconfirmedAccess(env.DB, { providerId: account.providerId, userId: account.userId }, { from: env.ACCOUNT_LINK_GUARD_FROM })
           },
         },
       },

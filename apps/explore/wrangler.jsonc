@@ -55,7 +55,11 @@
     "API_PUBLIC_ORIGIN": "https://api.developing-country.org",
     // Sender of verification email. The domain must be onboarded to Cloudflare
     // Email Sending first; until then no email is sent and the portal says so.
-    "PORTAL_EMAIL_FROM": "developers@developing-country.org"
+    "PORTAL_EMAIL_FROM": "developers@developing-country.org",
+    // Sign-in hardening applies to accounts created on or after this date
+    // (src/worker/accountLinkGuard.ts). Set it to the day this first deploys,
+    // so accounts that already exist are not reset.
+    "ACCOUNT_LINK_GUARD_FROM": "2026-12-01"
     // DEVELOPER_PORTAL_OWNERS (comma-separated emails) is a secret: it gates
     // the owner view. Unset means nobody can open it.
   },

@@ -64,6 +64,11 @@ export interface Env {
   // Comma-separated account emails allowed into the portal's owner view.
   // Unset: nobody. Set as a secret so the addresses stay out of the repo.
   DEVELOPER_PORTAL_OWNERS?: string
+  // ISO date. Accounts created on or after it lose an unconfirmed password,
+  // sessions and MCP grants when Google or GitHub is linked
+  // (src/worker/accountLinkGuard.ts). Earlier accounts are left alone. Unset or
+  // unreadable: every account is covered.
+  ACCOUNT_LINK_GUARD_FROM?: string
   // Public base of the keyed API. Requests on this host get the API only.
   API_PUBLIC_ORIGIN?: string
 }
