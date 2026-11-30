@@ -11,7 +11,7 @@ function messageOf(error: unknown): string {
 
 const ROLE_NOTE: Record<MemberRole, string> = {
   owner: 'Everything, including the organisation’s details and handing over ownership.',
-  admin: 'Create, rotate and revoke keys; add and remove people.',
+  admin: 'Create, rotate and revoke keys; add and remove members.',
   member: 'See keys, usage and logs. Cannot change anything.',
 }
 
@@ -46,7 +46,7 @@ export function TeamPanel({ me }: { me: Me }) {
     void act(async () => {
       const result = await portal.invite(email, role)
       setEmail('')
-      setNotice(result.emailed ? `We emailed ${result.email}. They join when they sign in with that address.` : `${result.email} is added. Ask them to sign in to the console with that address; we could not send the email.`)
+      setNotice(result.emailed ? `We emailed ${result.email}. They can accept when they sign in with that address.` : `${result.email} is added. Ask them to sign in to the console with that address; we could not send the email.`)
     })
   }
 
@@ -92,7 +92,7 @@ export function TeamPanel({ me }: { me: Me }) {
           <label className="dev-field"><span className="dev-label">Role</span>
             <select value={role} onChange={(event) => setRole(event.target.value as MemberRole)}>
               <option value="member">Member</option>
-              <option value="admin">Admin</option>
+              {me.role === 'owner' && <option value="admin">Admin</option>}
             </select>
           </label>
           <button type="submit" className="dev-button">Add</button>
@@ -120,6 +120,7 @@ const ACTION_LABEL: Record<string, string> = {
   'member.joined': 'Joined',
   'member.removed': 'Removed',
   'member.left': 'Left',
+  'member.declined': 'Declined the invitation',
   'member.role_changed': 'Changed the role of',
   'dataset.withheld': 'Dataset withheld',
   'dataset.restored': 'Dataset restored',

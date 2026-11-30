@@ -270,13 +270,7 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
   const owner = isOwner(identity, ports.owners)
 
   // Membership decides which organisation this account acts for, and how much it may do.
-  let membership = await ports.team.membership(email)
-  if (membership?.status === 'invited' && verified) {
-    // An invitation is taken up the first time its address signs in confirmed.
-    await ports.team.activate(email)
-    await ports.audit.record({ orgId: membership.orgId, at: nowIso, actor: email, action: 'member.joined', target: email, detail: membership.role })
-    membership = { ...membership, status: 'active' }
-  }
+  const membership = await ports.team.membership(email)
   const role = membership?.status === 'active' ? membership.role : null
   /** Stops anyone below `needed`: members read, admins manage keys and people, the owner manages the organisation. */
   const need = (needed: MemberRole): void => {
@@ -291,18 +285,22 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     const [accepted, used] = org
       ? await Promise.all([ports.terms.latest(org.id), ports.usage.totals({ orgId: org.id, from: `${month}-01`, to: `${month}-31` }, [])])
       : [null, []]
+    // Only answered calls count toward the quota, as in the gateway.
+    const answered = (used[0]?.calls ?? 0) - (used[0]?.errors ?? 0)
     return json({
       email: identity.email,
       email_verified: verified,
       mail_configured: ports.mailConfigured,
       is_owner: owner,
       role,
-      // An invitation waiting for this address to be confirmed.
-      invitation: membership?.status === 'invited' ? { organisation: (await registry.organisationById(membership.orgId))?.name ?? '' } : null,
+      // An invitation to accept or decline. Shown only once the address is confirmed, so the
+      // inviting organisation's name is never told to someone who merely typed this email.
+      invitation: membership?.status === 'invited' && verified ? { organisation: (await registry.organisationById(membership.orgId))?.name ?? '', role: membership.role } : null,
+      invited_unconfirmed: membership?.status === 'invited' && !verified,
       bot_site_key: ports.bot.siteKey,
       api_base: `${ports.apiOrigin}/v1`,
       terms: { version: TERMS_VERSION, accepted: accepted?.version === TERMS_VERSION, accepted_at: accepted?.version === TERMS_VERSION ? accepted.acceptedAt : null, accepted_by: accepted?.version === TERMS_VERSION ? accepted.acceptedBy : null },
-      quota: { month, limit: org?.monthlyQuota ?? DEFAULT_MONTHLY_QUOTA, used: used[0]?.calls ?? 0 },
+      quota: { month, limit: org?.monthlyQuota ?? DEFAULT_MONTHLY_QUOTA, used: answered },
       limits: {
         per_minute: { production: RATE_LIMITS.production.limit, development: RATE_LIMITS.development.limit },
         environments: PORTAL_LIMITS.environmentsPerOrganisation,
@@ -316,9 +314,12 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
   }
 
   if (path === '/organisation' && method === 'POST') {
-    if (membership) {
-      throw new PortalError(409, 'already_registered', membership.status === 'invited' ? 'This address has been invited to an organisation. Confirm your email to join it.' : 'This account already has an organisation.')
-    }
+    // An unconfirmed account holds nothing: no organisation, no people, no keys. Otherwise someone
+    // could register under another person's address and be waiting inside it when they arrive.
+    if (!verified) throw new PortalError(403, 'email_not_verified', 'Confirm your email address first.')
+    if (membership?.status === 'active') throw new PortalError(409, 'already_registered', 'This account already has an organisation.')
+    // Starting your own organisation turns down a pending invitation; nobody can hold an address by inviting it.
+    if (membership) await ports.team.declineInvitation(email)
     const input = await body(request)
     if (!(await ports.bot.verify(typeof input.bot_token === 'string' ? input.bot_token : undefined, request.headers.get('cf-connecting-ip') ?? ''))) {
       throw new PortalError(422, 'bot_check_failed', 'Please complete the “I am human” check and try again.', { field: 'bot_token' })
@@ -334,6 +335,21 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     await registry.registerOrganisation(org, environments)
     await ports.audit.record({ orgId: org.id, at: nowIso, actor: email, action: 'organisation.registered', target: org.name, detail: site.url })
     return json(await organisationBundle(ports, org), 201)
+  }
+
+  if (path === '/invitation/accept' && method === 'POST') {
+    if (!verified) throw new PortalError(403, 'email_not_verified', 'Confirm your email address first.')
+    if (membership?.status !== 'invited') throw new PortalError(404, 'not_found', 'There is no invitation for this address.')
+    await ports.team.activate(email)
+    await ports.audit.record({ orgId: membership.orgId, at: nowIso, actor: email, action: 'member.joined', target: email, detail: membership.role })
+    return json({ joined: true })
+  }
+  if (path === '/invitation/decline' && method === 'POST') {
+    if (!verified) throw new PortalError(403, 'email_not_verified', 'Confirm your email address first.')
+    if (membership?.status !== 'invited') throw new PortalError(404, 'not_found', 'There is no invitation for this address.')
+    await ports.team.declineInvitation(email)
+    await ports.audit.record({ orgId: membership.orgId, at: nowIso, actor: email, action: 'member.declined', target: email, detail: '' })
+    return json({ declined: true })
   }
 
   // Everything below needs a registered organisation, except the owner view.
@@ -381,6 +397,8 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invitee) || invitee.length > 200) throw new PortalError(422, 'invalid_field', 'Enter an email address.', { field: 'email' })
     const asRole = input.role === 'admin' ? 'admin' : input.role === 'member' || input.role === undefined ? 'member' : null
     if (!asRole) throw new PortalError(422, 'invalid_field', 'Choose admin or member.', { field: 'role' })
+    // Only the owner makes admins, here as on a role change, so an admin cannot mint peers.
+    if (asRole === 'admin') need('owner')
     if ((await ports.team.members(org.id)).length >= PORTAL_LIMITS.membersPerOrganisation) {
       throw new PortalError(409, 'limit_reached', `An organisation can have ${PORTAL_LIMITS.membersPerOrganisation} people.`)
     }
@@ -408,7 +426,9 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     if (!target || target.orgId !== org.id || target.status !== 'active' || to === email) {
       throw new PortalError(422, 'invalid_field', 'Choose an active member of this organisation.', { field: 'email' })
     }
-    await ports.team.transferOwnership(org.id, email, to)
+    if (!(await ports.team.transferOwnership(org.id, email, to))) {
+      throw new PortalError(409, 'transfer_failed', 'Ownership could not be handed over. Reload the page and try again.')
+    }
     await audit('organisation.ownership_transferred', to)
     return json({ owner: to })
   }

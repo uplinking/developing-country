@@ -42,12 +42,33 @@ export function makeTeam(db: D1Database): Team {
     async remove(email) {
       await db.prepare(`DELETE FROM "dev_member" WHERE "email" = ?1 AND "role" != 'owner'`).bind(email).run()
     },
+    async declineInvitation(email) {
+      await db.prepare(`DELETE FROM "dev_member" WHERE "email" = ?1 AND "status" = 'invited'`).bind(email).run()
+    },
     async transferOwnership(orgId, from, to) {
-      await db.batch([
-        db.prepare(`UPDATE "dev_member" SET "role" = 'admin' WHERE "email" = ?1 AND "org_id" = ?2`).bind(from, orgId),
-        db.prepare(`UPDATE "dev_member" SET "role" = 'owner' WHERE "email" = ?1 AND "org_id" = ?2`).bind(to, orgId),
-        db.prepare(`UPDATE "dev_organisation" SET "owner_email" = ?1, "contact_email" = ?1 WHERE "id" = ?2`).bind(to, orgId),
+      // Each step checks the state it depends on, so two transfers at once, or
+      // a target who has just left, cannot leave two owners or none.
+      const results = await db.batch([
+        db
+          .prepare(
+            `UPDATE "dev_member" SET "role" = 'owner' WHERE "email" = ?1 AND "org_id" = ?2 AND "status" = 'active' AND "role" != 'owner'
+             AND EXISTS (SELECT 1 FROM "dev_member" WHERE "email" = ?3 AND "org_id" = ?2 AND "role" = 'owner')`,
+          )
+          .bind(to, orgId, from),
+        db
+          .prepare(
+            `UPDATE "dev_member" SET "role" = 'admin' WHERE "email" = ?1 AND "org_id" = ?2 AND "role" = 'owner'
+             AND EXISTS (SELECT 1 FROM "dev_member" WHERE "email" = ?3 AND "org_id" = ?2 AND "role" = 'owner')`,
+          )
+          .bind(from, orgId, to),
+        db
+          .prepare(
+            `UPDATE "dev_organisation" SET "owner_email" = ?1, "contact_email" = ?1 WHERE "id" = ?2
+             AND EXISTS (SELECT 1 FROM "dev_member" WHERE "email" = ?1 AND "org_id" = ?2 AND "role" = 'owner')`,
+          )
+          .bind(to, orgId),
       ])
+      return (results[0]?.meta?.changes ?? 0) > 0
     },
   }
 }

@@ -92,9 +92,11 @@ Usage, Quick start, API reference). It uses the same account as the explorer
 and the MCP server (Better Auth), so someone already signed in only has to add
 their organisation.
 
-1. Register: company name, website (required; must be a public `http(s)`
-   address whose host exists in DNS), contact email, password.
-2. Confirm the email. Keys cannot be created before that.
+1. Sign up: company or organisation, website (required; must be a public
+   `http(s)` address whose host exists in DNS), then Google, GitHub or email
+   and password.
+2. Confirm the email. Nothing is created for an address until it is confirmed;
+   the organisation is registered straight after.
 3. Two environments exist from the start, Development and Production. Up to
    six per organisation, ten active keys per environment (plus up to ten
    still retiring after a rotation).
@@ -188,9 +190,14 @@ An organisation has people (`dev_member`), each with a role:
 | Admin | create, rotate and revoke keys; add and remove people; accept the terms |
 | Member | see keys, usage and logs; change nothing |
 
-An admin adds someone by email. That address joins the first time it signs in
-with a confirmed email; an address belongs to one organisation. The owner can
-hand ownership to an active member and then leave.
+An admin adds a member by email; only the owner adds or makes admins. The
+invited address accepts or declines once it has signed in with a confirmed
+email, and can instead register its own organisation, which declines the
+invitation. An address belongs to one organisation. The owner can hand
+ownership to an active member and then leave.
+
+An account with an unconfirmed email holds nothing: it cannot register an
+organisation, join one, or see who invited it.
 
 **Activity** in the console lists every change to keys, people and settings
 with who made it (`dev_audit`). The owner view shows the same trail for any
@@ -224,7 +231,8 @@ Both take effect within a minute (the key cache).
   by default, changeable per organisation in the owner view. Over it:
   `429 quota_exceeded`. `X-Quota-Limit` and `X-Quota-Used` are on every keyed
   response. The count is read with the key's grant, so it can trail by up to a
-  minute.
+  minute. Only answered calls count: refused, rate-limited and failed calls do
+  not, so a leaked or revoked key cannot spend the organisation's month.
 - **Warning emails** to the organisation's contact at 80% and 100%, once each
   per month (`dev_quota_notice`).
 - **Calls without a valid key** are limited to 60 a minute per caller address
@@ -237,8 +245,10 @@ Both take effect within a minute (the key cache).
 Every keyed call is kept for seven days: time, path and query, status, problem
 code, duration and request id (`dev_request_log`). The console's Logs page
 filters by key and by errors, and finds one call by the `X-Request-Id` a
-developer quotes. Keys are never written to it. Old rows are dropped as new
-ones are written, so nothing needs scheduling.
+developer quotes. Keys are never written to it. Calls turned away at the door
+(revoked, expired, suspended, rate-limited, over quota) are counted in usage
+but not logged one by one. Old rows are dropped as new ones are written, so
+nothing needs scheduling.
 
 ## Change policy
 

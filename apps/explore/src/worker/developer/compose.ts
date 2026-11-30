@@ -54,6 +54,7 @@ export function gatewayPorts(env: Env, ctx: Pick<ExecutionContext, 'waitUntil'>)
       },
       portalUrl: PORTAL_URL,
     }),
+    withheldFromEveryone: async () => new Set((await makeDatasetRules(env.DB).all()).filter((rule) => rule.orgId === '').map((rule) => rule.datasetId)),
     databaseUp: async () => (await env.DB.prepare('SELECT 1 AS ok').first<{ ok: number }>())?.ok === 1,
     publicOrigin: env.API_PUBLIC_ORIGIN?.trim().replace(/\/+$/, '') || undefined,
     now,

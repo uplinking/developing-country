@@ -233,6 +233,9 @@ export function makeWebsiteCheck(resolve: (url: string, init: RequestInit) => Pr
   }
 }
 
+const noticesHandled = new Set<string>()
+const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+
 /**
  * Quota warnings by email: once per organisation, month and level. `claim`
  * records that a warning is being sent and answers false if it already was;
@@ -247,6 +250,11 @@ export function makeQuotaNotifier(deps: {
   return {
     async crossed(orgId, month, level, used, quota) {
       if (!deps.mailer.configured) return
+      // Once this isolate has dealt with a warning it does not ask the database again.
+      const slot = `${orgId}:${month}:${level}`
+      if (noticesHandled.has(slot)) return
+      if (noticesHandled.size > 5_000) noticesHandled.clear()
+      noticesHandled.add(slot)
       if (!(await deps.claim(orgId, month, level))) return
       const org = await deps.contact(orgId)
       if (!org) return
@@ -257,7 +265,7 @@ export function makeQuotaNotifier(deps: {
           ? `${org.name} has used its monthly API quota (${figures} in ${month}). Further calls get 429 quota_exceeded until the first of next month (UTC). If you need more, reply to this email and tell us what you are building.`
           : `${org.name} has used ${figures} this month (${month}). At 100% further calls get 429 quota_exceeded until the first of next month (UTC). If you expect to need more, reply to this email and tell us what you are building.`
       const text = `${body}\n\nUsage: ${deps.portalUrl}/usage\n\nDeveloping Country`
-      await deps.mailer.send({ to: org.email, subject, text, html: `<p>${body}</p><p><a href="${deps.portalUrl}/usage">See your usage</a></p><p>Developing Country</p>` })
+      await deps.mailer.send({ to: org.email, subject, text, html: `<p>${escapeHtml(body)}</p><p><a href="${deps.portalUrl}/usage">See your usage</a></p><p>Developing Country</p>` })
     },
   }
 }

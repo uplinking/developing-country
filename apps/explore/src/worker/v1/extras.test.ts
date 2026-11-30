@@ -150,6 +150,11 @@ describe('changes', () => {
     expect(xml.match(/<entry>/g)!.length).toBeGreaterThan(10)
     expect(xml).not.toMatch(/&(?!#\d+;)/)
 
+    // A dataset withheld from everyone is not announced in the keyless feed.
+    const listed = /datasets\/([a-z0-9-]+)#/.exec(xml)![1]!
+    await kit.portal.rules.set({ datasetId: listed, orgId: '', reason: 'Withdrawn', createdBy: 'owner', createdAt: '2026-12-01' })
+    expect(await (await kit.api('/v1/changes.atom')).text()).not.toContain(`datasets/${listed}#`)
+
     const changelog = (await (await kit.api('/v1/changelog')).json()) as Json
     expect(changelog.data).toEqual(CHANGELOG)
     const dates = CHANGELOG.map((entry) => entry.date)
@@ -158,7 +163,10 @@ describe('changes', () => {
     const health = await kit.api('/v1/health')
     expect(health.status).toBe(200)
     expect(await health.json()).toMatchObject({ status: 'ok', checks: { database: 'ok', datasets: 'ok' } })
+    // The answer is kept for fifteen seconds, so a monitor polling hard costs nothing.
     kit.gateway.databaseUp = async () => { throw new Error('down') }
+    expect((await kit.api('/v1/health')).status).toBe(200)
+    kit.clock.now += 16_000
     const degraded = await kit.api('/v1/health')
     expect(degraded.status).toBe(503)
     expect(((await degraded.json()) as Json).checks.database).toBe('failing')

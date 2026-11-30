@@ -14,7 +14,7 @@ import { loadFc } from '../assets'
 import { PRESENTATION_MAX_ROWS, queryData } from '../queryData'
 import { fullTable } from '../tableExport'
 import type { Env, Identity } from '../types'
-import { handleV1, type GatewayPorts } from '../v1/gateway'
+import { handleV1, resetHealthMemo, type GatewayPorts } from '../v1/gateway'
 import { TestD1 } from './d1'
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../../public', import.meta.url))
@@ -57,6 +57,7 @@ export const verified = (email: string): Identity => ({ email, emailVerified: tr
 export const unverified = (email: string): Identity => ({ email, emailVerified: false, mode: 'user' })
 
 export function makeKit(options: { limits?: Record<EnvironmentKind, { limit: number; windowSeconds: number }>; recorder?: CallRecorder; owners?: string[]; bot?: BotCheck } = {}): Kit {
+  resetHealthMemo()
   const db = new TestD1().migrate()
   const d1 = db as unknown as D1Database
   const clock = { now: Date.parse('2026-11-30T10:00:00Z') }
@@ -82,6 +83,7 @@ export function makeKit(options: { limits?: Record<EnvironmentKind, { limit: num
     spatial: { collection: (path) => loadFc(env, path) },
     quota: { crossed: async (orgId, month, level) => void notices.push({ orgId, month, level }) },
     databaseUp: async () => true,
+    withheldFromEveryone: async () => new Set((await makeDatasetRules(d1).all()).filter((rule) => rule.orgId === '').map((rule) => rule.datasetId)),
     now,
     defer: (work) => void pending.push(work),
   }

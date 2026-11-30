@@ -139,11 +139,13 @@ export function makeKeyDirectory(db: D1Database, now: () => number = Date.now): 
           monthly_quota: number | null
         }>()
       if (!row) return null
-      // Two more point reads, made once a minute per key and isolate (the grant is cached).
+      // Two more reads, made once a minute per key and isolate (the grant is cached).
+      // Only answered calls count toward the quota: a refused or rate-limited
+      // call must not let a leaked or revoked key spend the organisation's month.
       const month = utcMonth(now())
       const [rules, used] = await db.batch<{ dataset_id?: string; reason?: string; calls?: number }>([
         db.prepare(`SELECT "dataset_id", "reason" FROM "dev_dataset_rule" WHERE "org_id" IN ('', ?1)`).bind(row.org_id),
-        db.prepare(`SELECT COALESCE(SUM("calls"), 0) AS "calls" FROM "dev_usage_daily" WHERE "org_id" = ?1 AND "day" >= ?2 AND "day" <= ?3`).bind(row.org_id, `${month}-01`, `${month}-31`),
+        db.prepare(`SELECT COALESCE(SUM("calls"), 0) AS "calls" FROM "dev_usage_daily" WHERE "org_id" = ?1 AND "day" >= ?2 AND "day" <= ?3 AND "status" < 400`).bind(row.org_id, `${month}-01`, `${month}-31`),
       ])
       const grant: KeyGrant = {
         keyId: row.id,
@@ -159,6 +161,7 @@ export function makeKeyDirectory(db: D1Database, now: () => number = Date.now): 
         withheld: Object.fromEntries((rules?.results ?? []).map((rule) => [String(rule.dataset_id), String(rule.reason)])),
         monthlyQuota: row.monthly_quota ?? DEFAULT_MONTHLY_QUOTA,
         monthCalls: Number(used?.results?.[0]?.calls ?? 0),
+        month,
       }
       return grant
     },
@@ -298,6 +301,8 @@ export function utcDay(at: number): string {
   return new Date(at).toISOString().slice(0, 10)
 }
 
+const UNLOGGED_CODES = new Set(['rate_limited', 'quota_exceeded', 'revoked_api_key', 'expired_api_key', 'suspended'])
+
 /**
  * The daily counter both usage views read, and the request log behind the
  * console's Logs page. One batch per keyed call, after the response is sent.
@@ -316,10 +321,17 @@ export function makeUsageCounter(db: D1Database, chance: () => number = Math.ran
              ON CONFLICT ("key_id", "day", "endpoint", "dataset", "status") DO UPDATE SET "calls" = "calls" + 1`,
           )
           .bind(call.keyId, utcDay(call.at), call.endpoint, call.dataset, call.status, call.orgId, call.environmentId),
-        db
-          .prepare(`INSERT OR IGNORE INTO "dev_request_log" ("id", "org_id", "key_id", "at", "path", "status", "code", "ms") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`)
-          .bind(call.requestId, call.orgId, call.keyId, call.at, call.path.slice(0, 400), call.status, call.code, Math.round(call.ms)),
       ]
+      // Calls turned away at the door are counted above (one row per status)
+      // but not logged one by one: a looping revoked or rate-limited key must
+      // not be able to grow the log without limit.
+      if (!UNLOGGED_CODES.has(call.code)) {
+        statements.push(
+          db
+            .prepare(`INSERT OR IGNORE INTO "dev_request_log" ("id", "org_id", "key_id", "at", "path", "status", "code", "ms") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`)
+            .bind(call.requestId, call.orgId, call.keyId, call.at, call.path.slice(0, 400), call.status, call.code, Math.round(call.ms)),
+        )
+      }
       if (chance() < 0.02) {
         statements.push(db.prepare(`DELETE FROM "dev_request_log" WHERE "org_id" = ?1 AND "at" < ?2`).bind(call.orgId, call.at - PORTAL_LIMITS.requestLogDays * 86_400_000))
       }

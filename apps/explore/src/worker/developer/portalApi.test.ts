@@ -92,14 +92,15 @@ describe('registration', () => {
 })
 
 describe('key lifecycle', () => {
-  test('an unverified account can register but cannot create keys', async () => {
+  test('an unconfirmed account holds nothing: it cannot register an organisation', async () => {
     const kit = makeKit()
     const me = unverified('new@example.org')
-    const bundle = (await (await kit.portalCall(me, 'POST', '/organisation', { name: 'New Co', website: 'https://new.example.org' })).json()) as Json
-    const refused = await kit.portalCall(me, 'POST', '/keys', { environment_id: bundle.environments[0].id, name: 'First' })
+    const refused = await kit.portalCall(me, 'POST', '/organisation', { name: 'New Co', website: 'https://new.example.org' })
     expect(refused.status).toBe(403)
     expect(((await refused.json()) as Json).code).toBe('email_not_verified')
-    expect(((await (await kit.portalCall(me, 'GET', '/me')).json()) as Json).email_verified).toBe(false)
+    const seen = (await (await kit.portalCall(me, 'GET', '/me')).json()) as Json
+    expect(seen).toMatchObject({ email_verified: false, organisation: null })
+    expect((await kit.portalCall(verified('new@example.org'), 'POST', '/organisation', { name: 'New Co', website: 'https://new.example.org' })).status).toBe(201)
   })
 
   test('a key is revealed once, stored only as a hash, and works at once', async () => {

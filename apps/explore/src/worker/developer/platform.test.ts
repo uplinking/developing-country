@@ -8,8 +8,15 @@ import { bearer, makeKit, register, unverified, verified } from '../testing/deve
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const OWNER = 'owner@developing-country.org'
 
+/** Invite `email` to `org` and have it accept. */
+async function join(kit: ReturnType<typeof makeKit>, inviter: Parameters<ReturnType<typeof makeKit>['portalCall']>[0], email: string, role: 'admin' | 'member' = 'member') {
+  await kit.portalCall(inviter, 'POST', '/members', { email, role })
+  await kit.portalCall(verified(email), 'POST', '/invitation/accept', {})
+  return verified(email)
+}
+
 describe('teams and roles', () => {
-  test('an invited address joins when it signs in confirmed, and not before', async () => {
+  test('an invitation is accepted or declined by its confirmed address, never taken up silently', async () => {
     const kit = makeKit()
     const org = await register(kit, 'boss@acme.example', 'Acme Maps')
     const invited = await kit.portalCall(org.identity, 'POST', '/members', { email: 'Dev@Acme.example', role: 'admin' })
@@ -17,27 +24,46 @@ describe('teams and roles', () => {
     expect(await invited.json()).toEqual({ email: 'dev@acme.example', role: 'admin', status: 'invited', emailed: true })
     expect(kit.mails.at(-1)).toMatchObject({ to: 'dev@acme.example', subject: expect.stringContaining('Acme Maps') })
 
-    const waiting = (await (await kit.portalCall(unverified('dev@acme.example'), 'GET', '/me')).json()) as Json
-    expect(waiting.organisation).toBeNull()
-    expect(waiting.invitation).toEqual({ organisation: 'Acme Maps' })
-    // An invited address cannot start a second organisation instead.
-    expect((await kit.portalCall(unverified('dev@acme.example'), 'POST', '/organisation', { name: 'Other', website: 'https://other.example.org' })).status).toBe(409)
+    // Someone who only typed that email learns nothing, not even who invited it.
+    const impostor = (await (await kit.portalCall(unverified('dev@acme.example'), 'GET', '/me')).json()) as Json
+    expect(impostor).toMatchObject({ organisation: null, invitation: null, invited_unconfirmed: true, role: null })
+    expect(JSON.stringify(impostor)).not.toContain('Acme')
+    expect((await kit.portalCall(unverified('dev@acme.example'), 'POST', '/invitation/accept', {})).status).toBe(403)
 
-    const joined = (await (await kit.portalCall(verified('dev@acme.example'), 'GET', '/me')).json()) as Json
+    const dev = verified('dev@acme.example')
+    const waiting = (await (await kit.portalCall(dev, 'GET', '/me')).json()) as Json
+    expect(waiting.organisation).toBeNull()
+    expect(waiting.invitation).toEqual({ organisation: 'Acme Maps', role: 'admin' })
+    expect((await kit.portalCall(dev, 'POST', '/invitation/accept', {})).status).toBe(200)
+    const joined = (await (await kit.portalCall(dev, 'GET', '/me')).json()) as Json
     expect(joined.organisation.name).toBe('Acme Maps')
     expect(joined.role).toBe('admin')
     const members = (await (await kit.portalCall(org.identity, 'GET', '/members')).json()) as Json
     expect(members.members.map((member: Json) => [member.email, member.role, member.status])).toEqual([['boss@acme.example', 'owner', 'active'], ['dev@acme.example', 'admin', 'active']])
   })
 
+  test('an invitation cannot hold an address: it can be declined, or ignored by registering your own organisation', async () => {
+    const kit = makeKit()
+    const org = await register(kit, 'boss@acme.example', 'Acme Maps')
+    await kit.portalCall(org.identity, 'POST', '/members', { email: 'one@example.org' })
+    await kit.portalCall(org.identity, 'POST', '/members', { email: 'two@example.org' })
+
+    expect((await kit.portalCall(verified('one@example.org'), 'POST', '/invitation/decline', {})).status).toBe(200)
+    expect(((await (await kit.portalCall(verified('one@example.org'), 'GET', '/me')).json()) as Json).invitation).toBeNull()
+
+    const own = await kit.portalCall(verified('two@example.org'), 'POST', '/organisation', { name: 'Two Labs', website: 'https://two.example.org' })
+    expect(own.status).toBe(201)
+    expect(((await (await kit.portalCall(verified('two@example.org'), 'GET', '/me')).json()) as Json).organisation.name).toBe('Two Labs')
+    const members = (await (await kit.portalCall(org.identity, 'GET', '/members')).json()) as Json
+    expect(members.members.map((member: Json) => member.email)).toEqual(['boss@acme.example'])
+  })
+
   test('members read, admins manage keys and people, only the owner manages the organisation', async () => {
     const kit = makeKit()
     const org = await register(kit, 'boss@acme.example', 'Acme Maps')
     const key = await org.key('production')
-    await kit.portalCall(org.identity, 'POST', '/members', { email: 'reader@acme.example', role: 'member' })
-    await kit.portalCall(org.identity, 'POST', '/members', { email: 'admin@acme.example', role: 'admin' })
-    const reader = verified('reader@acme.example')
-    const admin = verified('admin@acme.example')
+    const reader = await join(kit, org.identity, 'reader@acme.example')
+    const admin = await join(kit, org.identity, 'admin@acme.example', 'admin')
 
     expect((await kit.portalCall(reader, 'GET', '/usage')).status).toBe(200)
     expect(((await (await kit.portalCall(reader, 'GET', '/me')).json()) as Json).keys).toHaveLength(1)
@@ -56,7 +82,11 @@ describe('teams and roles', () => {
     }
 
     expect((await kit.portalCall(admin, 'POST', '/keys', { environment_id: org.environments.development, name: 'CI' })).status).toBe(201)
+    // An admin adds members but cannot make another admin, by invitation or by re-inviting.
+    expect((await kit.portalCall(admin, 'POST', '/members', { email: 'peer@acme.example', role: 'admin' })).status).toBe(403)
+    expect((await kit.portalCall(admin, 'POST', '/members', { email: 'helper@acme.example', role: 'member' })).status).toBe(201)
     expect((await kit.portalCall(admin, 'DELETE', '/members/reader%40acme.example')).status).toBe(200)
+    expect((await kit.portalCall(admin, 'POST', '/members', { email: 'reader@acme.example', role: 'admin' })).status).toBe(403)
     expect((await kit.portalCall(admin, 'PATCH', '/organisation', { name: 'Hijacked' })).status).toBe(403)
     expect((await kit.portalCall(admin, 'DELETE', '/members/boss%40acme.example')).status).toBe(409)
     expect((await kit.portalCall(admin, 'POST', '/members/transfer', { email: 'admin@acme.example' })).status).toBe(403)
@@ -65,9 +95,7 @@ describe('teams and roles', () => {
   test('ownership can be handed over, and the old owner can then leave', async () => {
     const kit = makeKit()
     const org = await register(kit, 'founder@acme.example', 'Acme Maps')
-    await kit.portalCall(org.identity, 'POST', '/members', { email: 'next@acme.example', role: 'member' })
-    const next = verified('next@acme.example')
-    await kit.portalCall(next, 'GET', '/me')
+    const next = await join(kit, org.identity, 'next@acme.example')
     expect((await kit.portalCall(org.identity, 'DELETE', '/members/founder%40acme.example')).status).toBe(409)
 
     expect((await kit.portalCall(org.identity, 'POST', '/members/transfer', { email: 'next@acme.example' })).status).toBe(200)
@@ -76,6 +104,23 @@ describe('teams and roles', () => {
     expect(((await (await kit.portalCall(next, 'GET', '/me')).json()) as Json).organisation.contact_email).toBe('next@acme.example')
     expect((await kit.portalCall(org.identity, 'DELETE', '/members/founder%40acme.example')).status).toBe(200)
     expect(((await (await kit.portalCall(org.identity, 'GET', '/me')).json()) as Json).organisation).toBeNull()
+  })
+
+  test('a second hand-over from a stale page, or one to someone who has not joined, leaves exactly one owner', async () => {
+    const kit = makeKit()
+    const org = await register(kit, 'founder@acme.example', 'Acme Maps')
+    await join(kit, org.identity, 'b@acme.example')
+    await join(kit, org.identity, 'c@acme.example')
+    await kit.portalCall(org.identity, 'POST', '/members', { email: 'pending@acme.example' })
+    const owners = () => (kit.db.sqlite.query(`SELECT email FROM dev_member WHERE org_id = ? AND role = 'owner'`).all(org.orgId) as Array<{ email: string }>).map((row) => row.email)
+
+    expect(await kit.portal.team.transferOwnership(org.orgId, 'founder@acme.example', 'pending@acme.example')).toBe(false)
+    expect(owners()).toEqual(['founder@acme.example'])
+    // D1 runs a batch as one transaction, so the two cannot interleave; the second sees the first's result.
+    expect(await kit.portal.team.transferOwnership(org.orgId, 'founder@acme.example', 'b@acme.example')).toBe(true)
+    expect(await kit.portal.team.transferOwnership(org.orgId, 'founder@acme.example', 'c@acme.example')).toBe(false)
+    expect(owners()).toEqual(['b@acme.example'])
+    expect((kit.db.sqlite.query('SELECT owner_email FROM dev_organisation WHERE id = ?').get(org.orgId) as { owner_email: string }).owner_email).toBe(owners()[0]!)
   })
 
   test('one organisation cannot touch another’s members, and an address belongs to one organisation', async () => {
@@ -97,8 +142,7 @@ describe('audit trail', () => {
     const key = await org.key('production', 'Backend')
     await kit.portalCall(org.identity, 'POST', `/keys/${key.id}/rotate`)
     await kit.portalCall(org.identity, 'POST', `/keys/${key.id}/revoke`)
-    await kit.portalCall(org.identity, 'POST', '/members', { email: 'dev@acme.example' })
-    await kit.portalCall(verified('dev@acme.example'), 'GET', '/me')
+    await join(kit, org.identity, 'dev@acme.example')
 
     const activity = ((await (await kit.portalCall(org.identity, 'GET', '/activity')).json()) as Json).activity as Json[]
     expect(activity.map((entry) => entry.action).reverse()).toEqual([
@@ -229,6 +273,48 @@ describe('monthly quota', () => {
     expect(sent.map((mail) => mail.subject)).toEqual(['You have used 80% of your developing-country.org API quota', 'Your developing-country.org API quota is used up'])
     expect(sent[0]!.text).toContain('800,000 of 1,000,000')
     expect(sent[0]!.to).toBe('boss@acme.example')
+  })
+})
+
+describe('refused calls', () => {
+  test('a revoked key hammering the API spends none of the quota and fills none of the log', async () => {
+    const kit = makeKit({ owners: [OWNER], limits: { production: { limit: 3, windowSeconds: 60 }, development: { limit: 3, windowSeconds: 60 } } })
+    const org = await register(kit)
+    const leaked = await org.key('production', 'Leaked')
+    const good = await org.key('production', 'Good')
+    await kit.portalCall(verified(OWNER), 'PATCH', `/admin/organisations/${org.orgId}`, { monthly_quota: 5 })
+    await kit.portalCall(org.identity, 'POST', `/keys/${leaked.id}/revoke`)
+    for (let n = 0; n < 40; n++) await kit.api('/v1/datasets', bearer(leaked.secret))
+    await kit.settle()
+
+    const ok = await kit.api('/v1/datasets?limit=1', bearer(good.secret))
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('X-Quota-Used')).toBe('0')
+    expect((kit.db.sqlite.query('SELECT COUNT(*) AS n FROM dev_request_log WHERE key_id = ?').get(leaked.id) as { n: number }).n).toBe(0)
+    // They are still counted, as one row per status, so the developer can see them.
+    const counted = kit.db.sqlite.query('SELECT status, calls FROM dev_usage_daily WHERE key_id = ? ORDER BY status').all(leaked.id)
+    expect(counted).toEqual([{ status: 401, calls: 3 }, { status: 429, calls: 37 }])
+  })
+
+  test('last month’s count does not carry into the new month, and odd dataset ids are just unknown', async () => {
+    const kit = makeKit()
+    const org = await register(kit)
+    const key = await org.key('production')
+    const real = kit.gateway.keys
+    // A grant read on the last day of the month, served from the cache on the first.
+    kit.gateway.keys = { findGrant: async (id) => ({ ...(await real.findGrant(id))!, month: '2026-11', monthCalls: 5_000_000 }) }
+    expect((await kit.api('/v1/datasets?limit=1', bearer(key.secret))).status).toBe(429)
+    kit.clock.now = Date.parse('2026-12-01T00:00:10Z')
+    const firstOfMonth = await kit.api('/v1/datasets?limit=1', bearer(key.secret))
+    expect(firstOfMonth.status).toBe(200)
+    expect(firstOfMonth.headers.get('X-Quota-Used')).toBe('0')
+    expect(kit.notices.filter((notice) => notice.month === '2026-12')).toHaveLength(0)
+
+    kit.gateway.keys = real
+    for (const id of ['constructor', 'toString', '__proto__']) {
+      const response = await kit.api(`/v1/datasets/${id}`, bearer(key.secret))
+      expect(response.status, id).toBe(404)
+    }
   })
 })
 

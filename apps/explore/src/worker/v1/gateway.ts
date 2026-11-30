@@ -23,6 +23,8 @@ export interface GatewayPorts {
   quota: QuotaNotifier
   /** True when the database answers; used only by /v1/health. */
   databaseUp: () => Promise<boolean>
+  /** Dataset ids withheld from everyone, for the keyless feed. */
+  withheldFromEveryone: () => Promise<ReadonlySet<string>>
   /** Public API base to advertise (OpenAPI `servers`, problem `type`). Defaults to the origin the caller used. */
   publicOrigin?: string
   now: () => number
@@ -49,6 +51,14 @@ export function portalOrigin(apiOrigin: string): string {
 
 export function referenceUrl(apiOrigin: string): string {
   return `${portalOrigin(apiOrigin)}/developers/reference`
+}
+
+// A settled value only, never a promise in flight (see adapters.ts).
+let healthMemo: { at: number; database: boolean; datasets: boolean } | null = null
+
+/** Tests reset the health memo between cases. */
+export function resetHealthMemo(): void {
+  healthMemo = null
 }
 
 function requestId(request: Request): string {
@@ -189,15 +199,21 @@ export async function handleV1(request: Request, ports: GatewayPorts): Promise<R
     headers.set('Access-Control-Allow-Origin', '*')
     headers.set('Cache-Control', 'public, max-age=900')
     headers.set('Content-Type', 'application/atom+xml; charset=utf-8')
-    return finish(new Response(changesFeed(ports.publicOrigin ?? origin), { status: 200, headers }))
+    return finish(new Response(changesFeed(ports.publicOrigin ?? origin, await ports.withheldFromEveryone().catch(() => new Set<string>())), { status: 200, headers }))
   }
   if (path === '/v1/health') {
     endpoint = 'health'
-    // What an outside monitor should poll: the database, and one real dataset read.
-    const [database, datasets] = await Promise.all([
-      ports.databaseUp().catch(() => false),
-      ports.tables.read('ccpi-monthly', new URLSearchParams({ fields: 'period' })).then((table) => table.result.total_count > 0, () => false),
-    ])
+    // What an outside monitor should poll: the database, and one real dataset
+    // read. The answer is kept for fifteen seconds per isolate, so polling it
+    // hard costs nothing.
+    if (!healthMemo || started - healthMemo.at > 15_000) {
+      const [database, datasets] = await Promise.all([
+        ports.databaseUp().catch(() => false),
+        ports.tables.read('ccpi-monthly', new URLSearchParams({ fields: 'period' })).then((table) => table.result.total_count > 0, () => false),
+      ])
+      healthMemo = { at: started, database, datasets }
+    }
+    const { database, datasets } = healthMemo
     const ok = database && datasets
     headers.set('Access-Control-Allow-Origin', '*')
     headers.set('Cache-Control', 'no-store')
@@ -293,18 +309,20 @@ export async function handleV1(request: Request, ports: GatewayPorts): Promise<R
     // grant, so it can trail by up to a minute; the quota is a budget, not a meter.
     const month = new Date(started).toISOString().slice(0, 7)
     headers.set('X-Quota-Limit', String(found.monthlyQuota))
-    headers.set('X-Quota-Used', String(found.monthCalls))
-    const share = found.monthCalls / found.monthlyQuota
-    if (share >= 0.8) {
-      const level = share >= 1 ? 100 : 80
-      ports.defer(ports.quota.crossed(found.orgId, month, level, found.monthCalls, found.monthlyQuota).catch((error: unknown) => console.error('api_quota_notice_failed', error)))
+    headers.set('X-Quota-Used', String(found.month === new Date(started).toISOString().slice(0, 7) ? found.monthCalls : 0))
+    // A grant read last month carries last month's count: the new month starts at nought.
+    const used = found.month === month ? found.monthCalls : 0
+    const spent = used >= found.monthlyQuota
+    if (spent || used >= found.monthlyQuota * 0.8) {
+      const level = spent ? 100 : 80
+      ports.defer(ports.quota.crossed(found.orgId, month, level, used, found.monthlyQuota).catch((error: unknown) => console.error('api_quota_notice_failed', error)))
     }
-    if (share >= 1) {
+    if (spent) {
       const nextMonth = Date.UTC(new Date(started).getUTCFullYear(), new Date(started).getUTCMonth() + 1, 1)
       return fail(
         new Problem('quota_exceeded', `This organisation has used its ${found.monthlyQuota.toLocaleString('en-GB')} calls for ${month}. The quota resets on the first of next month (UTC). Write to team@developing-country.org if you need more.`, {
           quota: found.monthlyQuota,
-          used: found.monthCalls,
+          used,
           retry_after: Math.max(1, Math.ceil((nextMonth - started) / 1000)),
         }),
       )
@@ -312,7 +330,7 @@ export async function handleV1(request: Request, ports: GatewayPorts): Promise<R
 
     // Datasets withheld from this organisation (or everyone), and keys limited to named datasets.
     const wanted = match.params.id
-    if (wanted && found.withheld[wanted] !== undefined) {
+    if (wanted && Object.hasOwn(found.withheld, wanted)) {
       return fail(new Problem('dataset_withheld', `\`${wanted}\` is not available: ${found.withheld[wanted]}`, { dataset_id: wanted }))
     }
     if (wanted && found.allowedDatasets.length && !found.allowedDatasets.includes(wanted) && catalogue().has(wanted)) {

@@ -52,7 +52,8 @@ export interface Me extends Bundle {
   mail_configured: boolean
   is_owner: boolean
   role: MemberRole | null
-  invitation: { organisation: string } | null
+  invitation: { organisation: string; role: MemberRole } | null
+  invited_unconfirmed: boolean
   bot_site_key: string | null
   terms: { version: string; accepted: boolean; accepted_at: string | null; accepted_by: string | null }
   quota: { month: string; limit: number; used: number }
@@ -182,6 +183,8 @@ export const portal = {
   rotateKey: (id: string) => call<{ key: ApiKey; secret: string; retiring: ApiKey }>('POST', `/keys/${id}/rotate`, {}),
   revokeKey: (id: string) => call<{ key: ApiKey }>('POST', `/keys/${id}/revoke`, {}),
   usage: (days: number) => call<Usage>('GET', `/usage?days=${days}`),
+  acceptInvitation: () => call<object>('POST', '/invitation/accept', {}),
+  declineInvitation: () => call<object>('POST', '/invitation/decline', {}),
   acceptTerms: () => call<{ terms: Me['terms'] }>('POST', '/terms/accept', {}),
   members: () => call<{ members: Member[] }>('GET', '/members'),
   invite: (email: string, role: MemberRole) => call<{ email: string; emailed: boolean }>('POST', '/members', { email, role }),

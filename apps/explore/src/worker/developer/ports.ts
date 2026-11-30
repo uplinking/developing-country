@@ -27,8 +27,10 @@ export interface KeyGrant {
   withheld: Record<string, string>
   /** Calls allowed per calendar month for the organisation. */
   monthlyQuota: number
-  /** Calls the organisation had made this month when the grant was read (up to a minute old). */
+  /** Successful calls the organisation had made in `month` when the grant was read (up to a minute old). */
   monthCalls: number
+  /** The UTC month `monthCalls` is for, YYYY-MM. */
+  month: string
 }
 
 export interface KeyDirectory {
@@ -212,10 +214,12 @@ export interface Team {
   members(orgId: string): Promise<Member[]>
   invite(member: Member): Promise<void>
   activate(email: string): Promise<void>
+  /** Withdraws an invitation that has not been taken up. */
+  declineInvitation(email: string): Promise<void>
   setRole(email: string, role: MemberRole): Promise<void>
   remove(email: string): Promise<void>
-  /** The new owner becomes owner, the old one admin, in one batch. */
-  transferOwnership(orgId: string, from: string, to: string): Promise<void>
+  /** The new owner becomes owner and the old one admin, only if `from` is still the owner and `to` still an active member. False if not. */
+  transferOwnership(orgId: string, from: string, to: string): Promise<boolean>
 }
 
 export interface AuditEntry {

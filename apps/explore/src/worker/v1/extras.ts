@@ -250,8 +250,8 @@ export async function listChanges(ctx: HandlerContext): Promise<CoreResponse> {
 const xml = (text: string): string => text.replace(/[<>&"']/g, (char) => `&#${char.charCodeAt(0)};`)
 
 /** The same list as an Atom feed, so a feed reader or a scheduled job can watch for refreshed data without a key. */
-export function changesFeed(apiOrigin: string): string {
-  const entries = changes(new Set(), null).slice(0, 100)
+export function changesFeed(apiOrigin: string, withheld: ReadonlySet<string> = new Set()): string {
+  const entries = changes(withheld, null).slice(0, 100)
   const updated = entries[0]?.refreshed_at ?? '1970-01-01'
   const stamp = (day: string) => `${day.length === 7 ? `${day}-01` : day}T00:00:00Z`
   return [

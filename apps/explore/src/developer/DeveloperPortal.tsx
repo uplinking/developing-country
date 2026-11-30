@@ -94,7 +94,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
     try {
       if (mode === 'signup') {
         // Held until the account exists; Onboarding sends it and clears it.
-        sessionStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
+        localStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
         const res = await signUp.email({ email, password, name: name.trim() || email.split('@')[0]! })
         if (res.error) throw new Error(res.error.message || 'Could not create the account.')
       } else {
@@ -117,7 +117,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
       if (name.trim().length < 2) return setError('Enter your company or organisation.')
       const problem = websiteProblem(website)
       if (problem) return setError(problem)
-      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
+      localStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
     }
     setBusy(true)
     try {
@@ -193,7 +193,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
 function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
   const pending = (() => {
     try {
-      return JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null') as { name: string; website: string } | null
+      return JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as { name: string; website: string } | null
     } catch {
       return null
     }
@@ -203,6 +203,7 @@ function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const [ownInstead, setOwnInstead] = useState(false)
   const botRef = useRef<HTMLDivElement>(null)
   const [botToken, setBotToken] = useState<string | undefined>(undefined)
 
@@ -224,7 +225,7 @@ function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
     setError(null)
     try {
       await portal.register(orgName, orgWebsite, token)
-      sessionStorage.removeItem(PENDING_KEY)
+      localStorage.removeItem(PENDING_KEY)
       onDone()
     } catch (caught) {
       if (caught instanceof PortalError && caught.code === 'already_registered') return onDone()
@@ -235,17 +236,49 @@ function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
 
   // Straight from the sign-up form: register without asking twice.
   useEffect(() => {
-    if (pending?.name && pending.website && !me.bot_site_key && !me.invitation) void register(pending.name, pending.website)
+    if (pending?.name && pending.website && me.email_verified && !me.bot_site_key && !me.invitation) void register(pending.name, pending.website)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  if (me.invitation) {
+  // Nothing is created for an address until it is confirmed.
+  if (!me.email_verified) {
     return (
       <div className="dev-auth">
         <main className="dev-auth__card">
-          <h1>Join {me.invitation.organisation}</h1>
-          <p className="dev-sub">You have been added to {me.invitation.organisation}. Confirm {me.email} to join.</p>
+          <h1>Confirm your email</h1>
+          <p className="dev-sub">One step before your organisation is set up.</p>
           <VerifyBanner me={me} />
+        </main>
+      </div>
+    )
+  }
+
+  if (me.invitation && !ownInstead) {
+    const answer = async (accept: boolean) => {
+      setBusy(true)
+      setError(null)
+      try {
+        if (accept) {
+          await portal.acceptInvitation()
+          onDone()
+        } else {
+          await portal.declineInvitation()
+          setOwnInstead(true)
+          setBusy(false)
+        }
+      } catch (caught) {
+        setError(messageOf(caught))
+        setBusy(false)
+      }
+    }
+    return (
+      <div className="dev-auth">
+        <main className="dev-auth__card">
+          <h1>Join {me.invitation.organisation}?</h1>
+          <p className="dev-sub">You have been added to {me.invitation.organisation} as {me.invitation.role === 'admin' ? 'an admin' : 'a member'}.</p>
+          {error && <p className="dev-error" role="alert">{error}</p>}
+          <button type="button" className="dev-button dev-button--wide" disabled={busy} onClick={() => void answer(true)}>Join {me.invitation.organisation}</button>
+          <button type="button" className="dev-button dev-button--quiet dev-button--wide" disabled={busy} onClick={() => void answer(false)}>No, set up my own organisation</button>
         </main>
       </div>
     )
@@ -291,14 +324,14 @@ function VerifyBanner({ me }: { me: Me }) {
   if (!me.mail_configured) {
     return (
       <div className="dev-banner" role="status">
-        <strong>Your email is not confirmed yet.</strong> We cannot send confirmation email at the moment, so keys are not available yet. Write to <a href="mailto:team@developing-country.org">team@developing-country.org</a> and we will confirm you by hand.
+        <strong>Your email is not confirmed yet.</strong> We cannot send confirmation email at the moment, so accounts cannot be set up yet. Write to <a href="mailto:team@developing-country.org">team@developing-country.org</a> and we will confirm you by hand.
       </div>
     )
   }
   return (
     <div className="dev-banner" role="status">
       <div>
-        <strong>Confirm your email to create keys.</strong>{' '}
+        <strong>Confirm your email to continue.</strong>{' '}
         {state === 'failed' ? 'We could not send the email. Try again in a few minutes.' : <>We sent a link to {me.email}. Open it, then come back to this page.</>}
       </div>
       <button type="button" className="dev-button dev-button--quiet" disabled={state === 'sending'} onClick={() => void send()}>
