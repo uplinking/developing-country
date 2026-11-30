@@ -135,6 +135,22 @@ registration and the destination Worker's secrets. `GET /api/auth-providers`
 must include `google`; an empty list means the credential pair is missing,
 even if Google Console already has the correct callback.
 
+## Linking Google or GitHub to an email account
+
+Email sign-up does not confirm the address, and a Google or GitHub sign-in
+attaches to an existing account with the same email. To stop someone
+registering another person's address in advance and then sharing the account,
+linking a provider to an account whose email is **unconfirmed** discards that
+account's password, every open session and every MCP grant
+(`src/worker/accountLinkGuard.ts`). The owner carries on with the provider
+sign-in.
+
+What a real user may notice: if they first signed up with a password, never
+confirmed the email, and later use Google, the password stops working and
+their MCP clients must reconnect once. An MCP access token already issued
+stays valid until it expires (it is a signed token, checked without the
+database); its refresh token is gone.
+
 ## Signing key cannot be decrypted
 
 The JWT plugin stores its signing private keys in the `jwks` table, encrypted

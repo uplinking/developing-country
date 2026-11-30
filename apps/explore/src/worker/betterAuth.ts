@@ -40,6 +40,7 @@ import { createCimdFetch, parseAllowedHosts } from './cimdFetch'
 import { isSigningKeyDecryptError, JWT_SIGNING_ALG, reportUndecryptableSigningKey } from './jwksHealth'
 import type { Env } from './types'
 import { portalMailer, verificationMail } from './developer/mail'
+import { discardUnconfirmedAccess } from './accountLinkGuard'
 
 /**
  * Table names for the OAuth provider's models. Two of the provider's tables
@@ -176,6 +177,18 @@ function buildAuth(env: Env) {
         enabled: true,
         trustedProviders: ['google', 'github'],
         requireLocalEmailVerified: false,
+      },
+    },
+    // Linking above trusts the provider, not the local account. Whatever was
+    // set up while the address was unconfirmed (a password, sessions, MCP
+    // grants) is dropped as the provider is attached. See accountLinkGuard.ts.
+    databaseHooks: {
+      account: {
+        create: {
+          before: async (account) => {
+            await discardUnconfirmedAccess(env.DB, { providerId: account.providerId, userId: account.userId })
+          },
+        },
       },
     },
     advanced: {
