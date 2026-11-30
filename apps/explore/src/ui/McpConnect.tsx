@@ -55,7 +55,22 @@ function FaceCursor() {
 
 type ClientId = 'claude' | 'chatgpt' | 'grok' | 'cursor' | 'other'
 
+function isClientId(v: string | null): v is ClientId {
+  return v === 'claude' || v === 'chatgpt' || v === 'grok' || v === 'cursor' || v === 'other'
+}
+
+/**
+ * Reads `?connect=` from a link into the explorer. `1` opens the dialog on the last client
+ * used; a client id (e.g. `other`, from the landing page's "Any MCP client" button) opens it on
+ * that client.
+ */
+export function connectRequest(param: string | null): { initialOpen: boolean; initialClient?: ClientId } {
+  if (isClientId(param)) return { initialOpen: true, initialClient: param }
+  return { initialOpen: param === '1' }
+}
+
 const CLIENT_KEY = 'dc-mcp-client'
+const CHATGPT_PLUGIN_URL = 'https://chatgpt.com/plugins/plugin_asdk_app_6af1a2bd1cd881919f981b8289d2c07f'
 const EXAMPLE_PROMPTS = [
   'Chart Sri Lanka’s monthly workers’ remittances since 2019.',
   'Which divisions lost population between the 2012 and 2024 censuses?',
@@ -65,7 +80,7 @@ const EXAMPLE_PROMPTS = [
 function storedClient(): ClientId {
   try {
     const v = window.localStorage.getItem(CLIENT_KEY)
-    if (v === 'claude' || v === 'chatgpt' || v === 'grok' || v === 'cursor' || v === 'other') return v
+    if (isClientId(v)) return v
   } catch {
     /* storage blocked */
   }
@@ -80,14 +95,16 @@ export default function McpConnect({
   live,
   onCoverage,
   initialOpen = false,
+  initialClient,
 }: {
   live?: boolean
   onCoverage?: () => void
   initialOpen?: boolean
+  initialClient?: ClientId
 }) {
   const titleId = useId()
   const [open, setOpen] = useState(initialOpen)
-  const [client, setClient] = useState<ClientId>(storedClient)
+  const [client, setClient] = useState<ClientId>(() => initialClient ?? storedClient())
   const [copied, setCopied] = useState<string | null>(null)
   const url = mcpUrl()
   const claudeCmd = `claude mcp add --transport http developing-country ${url}`
@@ -158,7 +175,8 @@ export default function McpConnect({
               <li>Select <strong>Connect</strong>, then turn it on in a chat from the <strong>+</strong> menu.</li>
             </ol>
             <a className="mcp-open" href="https://claude.ai/settings/connectors" target="_blank" rel="noreferrer">
-              Open Claude connectors ↗
+              <FaceClaude />
+              Open Claude connectors
             </a>
             <p className="mcp-recipe-note">Using Claude Code? Run this in a terminal:</p>
             {snippet('claude', claudeCmd, 'Copy command')}
@@ -168,12 +186,13 @@ export default function McpConnect({
         return (
           <>
             <ol className="mcp-recipe">
-              <li>Open <strong>chatgpt.com/plugins</strong>, select <strong>+</strong>, then <strong>Add custom MCP server</strong>.</li>
-              <li>Paste the URL, name it <em>developing-country.org</em> and choose <strong>OAuth</strong> for authentication.</li>
-              <li>Confirm the warning, choose <strong>Create as a plugin</strong>, then type <strong>@</strong> in a chat to use it.</li>
+              <li>Open the <strong>developing-country.org</strong> plugin in ChatGPT.</li>
+              <li>Add it, and finish the sign-in when ChatGPT asks.</li>
+              <li>Type <strong>@</strong> in a chat to use it.</li>
             </ol>
-            <a className="mcp-open" href="https://chatgpt.com/plugins" target="_blank" rel="noreferrer">
-              Open ChatGPT plugins ↗
+            <a className="mcp-open" href={CHATGPT_PLUGIN_URL} target="_blank" rel="noreferrer">
+              <FaceGpt />
+              Open the ChatGPT plugin
             </a>
           </>
         )
