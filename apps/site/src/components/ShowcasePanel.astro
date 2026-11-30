@@ -1,4 +1,7 @@
 ---
+import type { AssistantLogoName } from '../lib/assistants'
+import AssistantLogo from './AssistantLogo.astro'
+
 /** One part of the app on the landing page: a film of it working, what it is, and the way in. */
 type Tone = 'lilac' | 'pink' | 'peach' | 'sky'
 
@@ -7,6 +10,8 @@ interface Action {
   label: string
   /** Leaves our sites for another maker's (an assistant), so it opens in a new tab. */
   external?: boolean
+  /** Shown in place of the arrow: the mark of the assistant the button opens. */
+  logo?: AssistantLogoName
 }
 
 interface Props {
@@ -42,7 +47,11 @@ const number = String(index).padStart(2, '0')
         {actions.map((action) => (
           <a href={action.href} target={action.external ? '_blank' : undefined} rel={action.external ? 'noopener' : undefined}>
             <span>{action.label}</span>
-            <span aria-hidden="true">{action.external ? '↗' : '→'}</span>
+            {action.logo ? (
+              <AssistantLogo name={action.logo} />
+            ) : (
+              <span aria-hidden="true">{action.external ? '↗' : '→'}</span>
+            )}
           </a>
         ))}
       </div>
