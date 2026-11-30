@@ -820,7 +820,14 @@ export function buildLankaIsland(seed = 1948): IslandScene {
         }
       }
     }
-    clouds.push({ x: cx, y: cy, z: cz, speed: 0.6 + rng() * 0.8, positions: Int16Array.from(pos), colors: Float32Array.from(col) })
+    // A cloud drifts across the whole island, so it flies just clear of the highest ground, tree or
+    // tower anywhere under its band: otherwise it slices through the mountains as it passes.
+    let ceiling = 0
+    for (let z = cz - Math.ceil(rz); z <= cz + Math.ceil(rz); z++) for (let x = 0; x < W; x++) {
+      for (let y = H - 1; y > ceiling; y--) if (filled(x, y, z)) { ceiling = y; break }
+    }
+    const y = Math.max(cy, ceiling + 2)
+    clouds.push({ x: cx, y, z: cz, speed: 0.6 + rng() * 0.8, positions: Int16Array.from(pos), colors: Float32Array.from(col) })
   }
   cloud(28, 36, 14, 16, 6, 3)
   cloud(122, 36, 22, 13, 5, 3)
