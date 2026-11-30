@@ -86,6 +86,34 @@ describe('/v1 authentication', () => {
   })
 })
 
+describe('guide for AI agents', () => {
+  test('is public Markdown that covers every route, error code and dataset', async () => {
+    const kit = makeKit()
+    const text = await kit.api('/v1/llms.txt')
+    expect(text.status).toBe(200)
+    expect(text.headers.get('Content-Type')).toBe('text/plain; charset=utf-8')
+    expect(text.headers.get('Access-Control-Allow-Origin')).toBe('*')
+    const guide = await text.text()
+    const markdown = await kit.api('/v1/docs.md')
+    expect(markdown.headers.get('Content-Type')).toBe('text/markdown; charset=utf-8')
+    expect(await markdown.text()).toBe(guide)
+
+    expect(guide).toStartWith('# developing-country.org data API')
+    for (const route of ROUTES) expect(guide, route.path).toContain(`### GET ${route.path}`)
+    for (const code of Object.keys(PROBLEMS)) expect(guide, code).toContain(`\`${code}\``)
+    for (const dataset of catalogue().values()) expect(guide, dataset.id).toContain(`| \`${dataset.id}\` |`)
+    expect(guide).toContain(`${API}/v1/datasets/ccpi-monthly/rows`)
+    expect(guide).toContain('DC_API_KEY')
+    // No key of any kind appears in it, and tables stay well-formed.
+    expect(guide).not.toMatch(/dc_(live|dev)_[a-z2-9]{12}_[A-Za-z0-9]{32}/)
+    for (const line of guide.split('\n').filter((row) => row.startsWith('|'))) expect(line.endsWith('|'), line).toBe(true)
+
+    const again = await kit.api('/v1/llms.txt', { headers: { 'If-None-Match': text.headers.get('ETag')! } })
+    expect(again.status).toBe(304)
+    expect(((await (await kit.api('/v1')).json()) as Json).links.agent_guide).toBe(`${API}/v1/llms.txt`)
+  })
+})
+
 describe('/v1 rate limiting', () => {
   test('calls over the per-key limit get 429 with Retry-After, and other keys are unaffected', async () => {
     const limits = { production: { limit: 3, windowSeconds: 60 }, development: { limit: 2, windowSeconds: 60 } }

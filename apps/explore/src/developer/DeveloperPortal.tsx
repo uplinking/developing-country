@@ -9,6 +9,7 @@ import { Wordmark } from '@developing-country/ui/Wordmark'
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { authClient, fetchConfiguredProviders, signIn, signOut, signUp } from '../auth/client'
 import { appUrl, withBase } from '../base'
+import { AgentGuide } from './AgentGuide'
 import { PortalError, portal, type Me } from './api'
 import { KeysPanel } from './Keys'
 import { OwnerView } from './Owner'
@@ -246,6 +247,7 @@ function QuickStart({ me }: { me: Me }) {
   const base = me.api_base
   return (
     <div className="dev-prose">
+      <AgentGuide apiBase={base} />
       <h2>Three calls</h2>
       <p>Every request is a <code>GET</code> on <code>{base}</code> with your key in the <code>Authorization</code> header.</p>
       <pre><code>{`# 1. List the datasets

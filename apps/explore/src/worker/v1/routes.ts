@@ -101,6 +101,7 @@ export const ROUTES: Route[] = [
           datasets: `${ctx.origin}/v1/datasets`,
           openapi: `${ctx.origin}${OPENAPI_PATH}`,
           docs: `${ctx.origin}${DOCS_PATH}`,
+          agent_guide: `${ctx.origin}/v1/llms.txt`,
           keys: PORTAL_URL,
         },
       }),

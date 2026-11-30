@@ -10,6 +10,7 @@ import { hashKey, keyFromRequest, sameHash } from '../developer/keys'
 import type { ApiCall, CallLimiter, CallRecorder, KeyDirectory, KeyGrant } from '../developer/ports'
 import { catalogue, type CoreResponse, type TableData } from './datasets'
 import { PROBLEM_CONTENT_TYPE, Problem, problemBody, problemFromError } from './problem'
+import { AGENT_GUIDE_PATHS, agentGuide } from './agentGuide'
 import { DOCS_PATH, OPENAPI_PATH, matchRoute, openApiDocument } from './routes'
 
 export interface GatewayPorts {
@@ -149,6 +150,20 @@ export async function handleV1(request: Request, ports: GatewayPorts): Promise<R
     headers.set('Cache-Control', 'public, max-age=300')
     headers.set('Content-Type', 'application/json; charset=utf-8')
     return finish(new Response(JSON.stringify(openApiDocument(ports.publicOrigin ?? origin)), { status: 200, headers }))
+  }
+
+  // The same reference as one Markdown page, for AI coding agents.
+  if (AGENT_GUIDE_PATHS.includes(path)) {
+    endpoint = 'agent_guide'
+    const guide = agentGuide(ports.publicOrigin ?? origin)
+    const etag = await etagOf(guide)
+    headers.set('Access-Control-Allow-Origin', '*')
+    headers.set('Cache-Control', 'public, max-age=300')
+    headers.set('ETag', etag)
+    if (etagMatches(request.headers.get('if-none-match'), etag)) return finish(new Response(null, { status: 304, headers }))
+    // text/plain for llms.txt so every client and browser shows it; Markdown otherwise.
+    headers.set('Content-Type', path.endsWith('.txt') ? 'text/plain; charset=utf-8' : 'text/markdown; charset=utf-8')
+    return finish(new Response(guide, { status: 200, headers }))
   }
 
   const match = matchRoute(url.pathname)

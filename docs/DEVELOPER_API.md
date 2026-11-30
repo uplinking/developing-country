@@ -23,6 +23,7 @@ The MCP server ([MCP.md](MCP.md)) and the keyless table export
 | `GET /v1/datasets/{id}/rows` | rows as JSON (`Accept: text/csv` or `?format=csv` for CSV) |
 | `GET /v1/datasets/{id}/rows.csv` | rows as CSV |
 | `GET /v1/openapi.json` | the OpenAPI 3.1 document; no key |
+| `GET /v1/llms.txt` | the whole API as one Markdown page for AI agents; no key |
 | `GET /v1/docs` | redirects to the rendered reference; no key |
 
 Conventions, the same on every route:
@@ -160,3 +161,13 @@ To suspend a key: open `/developers/owner`, open the organisation, choose
 **Suspend** on the key and give a reason. The developer sees the reason in
 their portal and the API answers `403 suspended`. A suspended key does not
 stop the organisation creating another; suspend the organisation for that.
+
+## For AI coding agents
+
+`GET /v1/llms.txt` (also `/v1/docs.md`) is the whole API as one Markdown page:
+how to authenticate, every endpoint and parameter, the response shapes, the
+error codes, working JavaScript and Python, and the list of dataset ids. It is
+public and generated from the same route table and catalogue as the API
+(`apps/explore/src/worker/v1/agentGuide.ts`), so it stays true. The console's
+Quick start and API reference pages have a **Copy for your AI agent** button
+that puts this page on the clipboard.

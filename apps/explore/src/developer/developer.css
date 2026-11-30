@@ -78,6 +78,7 @@
 
 .dev-button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--dev-ink); border-radius: var(--dev-radius); background: var(--dev-ink); color: #fff; font: 500 14px var(--sans); text-decoration: none; white-space: nowrap; cursor: pointer; }
 .dev-page a.dev-button { color: #fff; }
+.dev-page a.dev-button--quiet { color: var(--dev-ink); }
 .dev-button:hover:not(:disabled) { background: #2b2b2b; }
 .dev-button:disabled { opacity: .55; cursor: default; }
 .dev-button--wide { width: 100%; }
@@ -175,6 +176,12 @@
 .dev-sort select { width: auto; min-height: 32px; padding: 4px 8px; }
 .dev-detail > h3 { margin-top: 24px; }
 .dev-detail .dev-env__head { padding: 0 0 8px; }
+
+/* The agent hand-off: one card, the copy button first. */
+.dev-agent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 0 0 28px; padding: 14px 16px; border: 1px solid var(--dev-line-strong); border-radius: var(--dev-radius); background: var(--dev-raised); }
+.dev-agent > div:first-child { flex: 1 1 320px; min-width: 0; }
+.dev-agent .dev-hint { margin-top: 2px; max-width: none; }
+.dev-reference .dev-agent { margin-top: 20px; }
 
 /* Long-form: quick start and reference. */
 .dev-prose { max-width: 760px; min-width: 0; }

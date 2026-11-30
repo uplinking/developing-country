@@ -4,6 +4,7 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { withBase } from '../base'
+import { AgentGuide } from './AgentGuide'
 
 interface Schema {
   $ref?: string
@@ -131,11 +132,13 @@ export function Reference() {
         <a href="#errors">Errors</a>
         <a href="#schemas">Response shapes</a>
         <a href={withBase('/v1/openapi.json')}>OpenAPI 3.1 document</a>
+        <a href={withBase('/v1/llms.txt')}>Markdown for AI agents</a>
       </nav>
       <div className="dev-prose">
         <section id="overview">
           <h1>{document_.info.title}</h1>
           <p>Base address: <code>{base}</code></p>
+          <AgentGuide apiBase={`${base}/v1`} />
           {document_.info.description.split('\n\n').map((paragraph, index) => <p key={index}>{inline(paragraph)}</p>)}
           <p>Lists come back as <code>{'{ data, meta, links }'}</code>: <code>data</code> is the page of results, <code>meta</code> counts them (<code>total</code>, <code>returned</code>, <code>limit</code>, <code>offset</code>) and <code>links.next</code> is the address of the next page, or <code>null</code> on the last one.</p>
         </section>
