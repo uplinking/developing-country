@@ -179,6 +179,52 @@
 .dev-detail > h3 { margin-top: 24px; }
 .dev-detail .dev-env__head { padding: 0 0 8px; }
 
+/* Shared bits for the organisation pages. */
+.dev-stack { display: grid; gap: 16px; }
+.dev-note { margin: 0; padding: 9px 12px; border: 1px solid var(--dev-line); border-left: 3px solid var(--dev-good); border-radius: var(--dev-radius); background: var(--dev-raised); font-size: 13px; }
+.dev-cap { text-transform: capitalize; }
+.dev-nowrap { white-space: nowrap; }
+.dev-actions { text-align: right; white-space: nowrap; }
+.dev-actions button + button { margin-left: 6px; }
+.dev-table select { min-height: 32px; padding: 4px 8px; border: 1px solid var(--dev-line-strong); border-radius: var(--dev-radius); background: var(--dev-raised); font: inherit; color: var(--dev-ink); }
+.dev-card { border: 1px solid var(--dev-line); border-radius: var(--dev-radius); background: var(--dev-raised); }
+.dev-inline.dev-card { border-top: 1px solid var(--dev-line); }
+.dev-roles { display: grid; gap: 6px; margin: 0; font-size: 13px; color: var(--dev-muted); }
+.dev-roles > div { display: grid; grid-template-columns: 72px 1fr; gap: 12px; }
+.dev-roles dt { color: var(--dev-ink); font-weight: 600; }
+.dev-roles dd { margin: 0; }
+.dev-side__group { margin: 14px 8px 4px; color: var(--dev-muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dev-textlink { justify-self: center; padding: 0; border: 0; background: none; color: var(--dev-muted); font: 13px var(--sans); cursor: pointer; }
+.dev-textlink:hover { color: var(--dev-ink); text-decoration: underline; }
+.dev-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.dev-check { display: inline-flex; align-items: center; gap: 8px; }
+.dev-check input { width: 16px; height: 16px; accent-color: var(--dev-ink); }
+.dev-lookup { display: flex; gap: 6px; margin-left: auto; }
+.dev-lookup input, .dev-request input { min-height: 36px; padding: 6px 10px; border: 1px solid var(--dev-line-strong); border-radius: var(--dev-radius); background: var(--dev-raised); font: 13px var(--mono); color: var(--dev-ink); min-width: 0; }
+.dev-lookup input { width: 240px; max-width: 100%; }
+.dev-lookup .dev-button { min-height: 36px; }
+.dev-path { overflow-wrap: anywhere; }
+.dev-code { color: var(--dev-muted); }
+.dev-quota { margin: 0 0 20px; padding: 14px 16px; border: 1px solid var(--dev-line); border-radius: var(--dev-radius); background: var(--dev-raised); }
+.dev-quota__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dev-quota__bar { height: 8px; margin: 10px 0 8px; border-radius: 4px; background: var(--dev-hover); overflow: hidden; }
+.dev-quota__bar i { display: block; height: 100%; border-radius: 4px; background: var(--dev-ink); }
+.dev-try { margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--dev-line); }
+.dev-try h2 { margin-top: 0; font-size: 18px; }
+.dev-try .dev-form { max-width: 640px; }
+.dev-request { display: flex; align-items: stretch; }
+.dev-request > span { display: flex; align-items: center; padding: 0 10px; border: 1px solid var(--dev-ink); border-right: 0; border-radius: var(--dev-radius) 0 0 var(--dev-radius); background: var(--dev-ink); color: #fff; font: 11px var(--mono); }
+.dev-request input { flex: 1; border-radius: 0 var(--dev-radius) var(--dev-radius) 0; }
+.dev-chip { min-height: 28px; padding: 0 10px; border: 1px solid var(--dev-line-strong); border-radius: 999px; background: var(--dev-raised); color: var(--dev-ink); font: 13px var(--sans); cursor: pointer; }
+.dev-chip:hover { background: var(--dev-paper); }
+.dev-try__result { margin-top: 16px; }
+.dev-try__result pre { max-height: 420px; overflow: auto; }
+#changelog { margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--dev-line); }
+#changelog h2 { margin-top: 0; font-size: 18px; }
+.dev-changelog { padding: 0 !important; list-style: none; }
+.dev-changelog li { max-width: none; padding: 8px 0; border-bottom: 1px solid var(--dev-line); }
+.dev-changelog time { color: var(--dev-muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+
 /* The agent hand-off: one card, the copy button first. */
 .dev-agent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 0 0 28px; padding: 14px 16px; border: 1px solid var(--dev-line-strong); border-radius: var(--dev-radius); background: var(--dev-raised); }
 .dev-agent > div:first-child { flex: 1 1 320px; min-width: 0; }

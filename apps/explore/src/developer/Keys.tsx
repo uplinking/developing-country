@@ -63,6 +63,7 @@ function KeyRow({ apiKey, canAct, act, onRotate, onRevoke }: { apiKey: ApiKey; c
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(apiKey.name)
   const [origins, setOrigins] = useState(apiKey.allowed_origins.join('\n'))
+  const [datasets, setDatasets] = useState(apiKey.allowed_datasets.join('\n'))
   const live = apiKey.state === 'active' || apiKey.state === 'retiring'
 
   return (
@@ -72,6 +73,7 @@ function KeyRow({ apiKey, canAct, act, onRotate, onRevoke }: { apiKey: ApiKey; c
           <strong>{apiKey.name}</strong>
           <StateBadge state={apiKey.state} />
           {apiKey.allowed_origins.length > 0 && <span className="dev-badge">Browser key</span>}
+          {apiKey.allowed_datasets.length > 0 && <span className="dev-badge">{apiKey.allowed_datasets.length} {apiKey.allowed_datasets.length === 1 ? 'dataset' : 'datasets'} only</span>}
         </div>
         <code className="dev-key__id">{apiKey.display}</code>
         <p className="dev-hint">
@@ -95,7 +97,7 @@ function KeyRow({ apiKey, canAct, act, onRotate, onRevoke }: { apiKey: ApiKey; c
           onSubmit={(event: FormEvent) => {
             event.preventDefault()
             void act(async () => {
-              await portal.updateKey(apiKey.id, { name, allowed_origins: parseOrigins(origins) })
+              await portal.updateKey(apiKey.id, { name, allowed_origins: parseOrigins(origins), allowed_datasets: parseOrigins(datasets) })
               setEditing(false)
             })
           }}
@@ -105,6 +107,11 @@ function KeyRow({ apiKey, canAct, act, onRotate, onRevoke }: { apiKey: ApiKey; c
             <span className="dev-label">Allowed websites</span>
             <textarea rows={2} value={origins} onChange={(e) => setOrigins(e.target.value)} placeholder="https://example.org" />
             <span className="dev-hint">Leave empty for a server-side key. List a website only if its pages call the API directly.</span>
+          </label>
+          <label className="dev-field">
+            <span className="dev-label">Datasets this key may read</span>
+            <textarea rows={2} value={datasets} onChange={(e) => setDatasets(e.target.value)} placeholder="ccpi-monthly" />
+            <span className="dev-hint">Leave empty for every dataset. List dataset ids to limit what a leaked key could read.</span>
           </label>
           <div className="dev-row">
             <button type="submit" className="dev-button">Save</button>
@@ -120,7 +127,7 @@ function EnvironmentSection(props: { me: Me; environment: Environment; keys: Api
   const { me, environment, keys, act, reveal } = props
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
-  const canCreate = me.email_verified && me.organisation?.status === 'active'
+  const canCreate = me.email_verified && me.terms.accepted && me.organisation?.status === 'active' && (me.role === 'owner' || me.role === 'admin')
   const prefix = environment.kind === 'production' ? 'dc_live_' : 'dc_dev_'
   const [showOld, setShowOld] = useState(false)
   const working = keys.filter((key) => key.state === 'active' || key.state === 'retiring' || key.state === 'suspended')
@@ -216,7 +223,7 @@ export function KeysPanel({ me, refresh }: { me: Me; refresh: () => Promise<void
           reveal={(secret, note) => setRevealed({ secret, note })}
         />
       ))}
-      {me.environments.length < me.limits.environments && (
+      {me.environments.length < me.limits.environments && (me.role === 'owner' || me.role === 'admin') && (
         addingEnvironment ? (
           <form
             className="dev-form dev-inline"

@@ -13,6 +13,7 @@ export interface Organisation {
   contact_email: string
   status: 'active' | 'suspended'
   created_at: string
+  monthly_quota: number
 }
 
 export interface Environment {
@@ -36,6 +37,7 @@ export interface ApiKey {
   replaced_by: string | null
   suspended_reason: string | null
   allowed_origins: string[]
+  allowed_datasets: string[]
 }
 
 export interface Bundle {
@@ -49,13 +51,56 @@ export interface Me extends Bundle {
   email_verified: boolean
   mail_configured: boolean
   is_owner: boolean
+  role: MemberRole | null
+  invitation: { organisation: string } | null
+  bot_site_key: string | null
+  terms: { version: string; accepted: boolean; accepted_at: string | null; accepted_by: string | null }
+  quota: { month: string; limit: number; used: number }
   api_base: string
   limits: {
     per_minute: Record<EnvironmentKind, number>
     environments: number
     keys_per_environment: number
     rotation_grace_hours: number
+    members: number
+    request_log_days: number
   }
+}
+
+export type MemberRole = 'owner' | 'admin' | 'member'
+
+export interface Member {
+  email: string
+  role: MemberRole
+  status: 'invited' | 'active'
+  invited_by?: string
+  created_at?: string
+}
+
+export interface Activity {
+  at: string
+  actor: string
+  action: string
+  target: string
+  detail: string
+}
+
+export interface LoggedRequest {
+  id: string
+  key_id: string
+  at: string
+  path: string
+  status: number
+  code: string
+  ms: number
+}
+
+export interface DatasetRule {
+  dataset_id: string
+  org_id: string
+  reason: string
+  created_by?: string
+  created_at?: string
 }
 
 export interface Count {
@@ -95,6 +140,9 @@ export interface OwnerDetail extends Bundle {
   organisation: Organisation
   owner_email: string
   usage: Usage
+  members: Member[]
+  activity: Activity[]
+  withheld: DatasetRule[]
 }
 
 export class PortalError extends Error {
@@ -125,18 +173,36 @@ async function call<T>(method: string, path: string, body?: object): Promise<T> 
 
 export const portal = {
   me: () => call<Me>('GET', '/me'),
-  register: (name: string, website: string) => call<Bundle>('POST', '/organisation', { name, website }),
+  register: (name: string, website: string, botToken?: string) => call<Bundle>('POST', '/organisation', { name, website, ...(botToken ? { bot_token: botToken } : {}) }),
   updateOrganisation: (patch: { name?: string; website?: string }) => call<Bundle>('PATCH', '/organisation', patch),
   addEnvironment: (name: string, kind: EnvironmentKind) => call<Bundle>('POST', '/environments', { name, kind }),
   createKey: (environmentId: string, name: string, allowedOrigins: string[]) =>
     call<{ key: ApiKey; secret: string }>('POST', '/keys', { environment_id: environmentId, name, allowed_origins: allowedOrigins }),
-  updateKey: (id: string, patch: { name?: string; allowed_origins?: string[] }) => call<{ key: ApiKey }>('PATCH', `/keys/${id}`, patch),
+  updateKey: (id: string, patch: { name?: string; allowed_origins?: string[]; allowed_datasets?: string[] }) => call<{ key: ApiKey }>('PATCH', `/keys/${id}`, patch),
   rotateKey: (id: string) => call<{ key: ApiKey; secret: string; retiring: ApiKey }>('POST', `/keys/${id}/rotate`, {}),
   revokeKey: (id: string) => call<{ key: ApiKey }>('POST', `/keys/${id}/revoke`, {}),
   usage: (days: number) => call<Usage>('GET', `/usage?days=${days}`),
+  acceptTerms: () => call<{ terms: Me['terms'] }>('POST', '/terms/accept', {}),
+  members: () => call<{ members: Member[] }>('GET', '/members'),
+  invite: (email: string, role: MemberRole) => call<{ email: string; emailed: boolean }>('POST', '/members', { email, role }),
+  setRole: (email: string, role: MemberRole) => call<object>('PATCH', `/members/${encodeURIComponent(email)}`, { role }),
+  removeMember: (email: string) => call<object>('DELETE', `/members/${encodeURIComponent(email)}`),
+  transferOwnership: (email: string) => call<object>('POST', '/members/transfer', { email }),
+  activity: () => call<{ activity: Activity[] }>('GET', '/activity'),
+  logs: (filter: { failed?: boolean; key?: string; requestId?: string }) => {
+    const query = new URLSearchParams()
+    if (filter.failed) query.set('failed', '1')
+    if (filter.key) query.set('key', filter.key)
+    if (filter.requestId) query.set('request_id', filter.requestId)
+    return call<{ requests: LoggedRequest[]; retention_days: number }>('GET', `/logs?${query}`)
+  },
   owner: {
     overview: (days: number) => call<OwnerOverview>('GET', `/admin/organisations?days=${days}`),
     organisation: (id: string, days: number) => call<OwnerDetail>('GET', `/admin/organisations/${id}?days=${days}`),
+    setQuota: (id: string, quota: number | null) => call<Bundle>('PATCH', `/admin/organisations/${id}`, { monthly_quota: quota }),
+    rules: () => call<{ rules: DatasetRule[] }>('GET', '/admin/rules'),
+    withhold: (datasetId: string, orgId: string, reason: string) => call<object>('PUT', '/admin/rules', { dataset_id: datasetId, org_id: orgId, reason }),
+    restore: (datasetId: string, orgId: string) => call<object>('DELETE', '/admin/rules', { dataset_id: datasetId, org_id: orgId }),
     suspendOrganisation: (id: string, suspend: boolean) => call<Bundle>('POST', `/admin/organisations/${id}/${suspend ? 'suspend' : 'unsuspend'}`, {}),
     suspendKey: (id: string, suspend: boolean, reason?: string) =>
       call<{ key: ApiKey }>('POST', `/admin/keys/${id}/${suspend ? 'suspend' : 'unsuspend'}`, reason ? { reason } : {}),

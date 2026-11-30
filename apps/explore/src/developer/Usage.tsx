@@ -152,6 +152,23 @@ export function UsageBreakdown({ usage, keyName, environmentName }: { usage: Usa
   )
 }
 
+/** This month's calls against the monthly quota: a meter with the figures always printed. */
+export function QuotaMeter({ quota }: { quota: { month: string; limit: number; used: number } }) {
+  const share = quota.limit ? Math.min(1, quota.used / quota.limit) : 1
+  const state = share >= 1 ? 'bad' : share >= 0.8 ? 'warn' : 'good'
+  const month = new Date(`${quota.month}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  return (
+    <div className="dev-quota">
+      <div className="dev-quota__head">
+        <span><strong>{number.format(quota.used)}</strong> of {number.format(quota.limit)} calls in {month}</span>
+        <span className={`dev-badge dev-badge--${state}`}>{share >= 1 ? 'Quota used up' : share >= 0.8 ? 'Over 80%' : `${Math.round(share * 100)}% used`}</span>
+      </div>
+      <div className="dev-quota__bar" role="meter" aria-valuemin={0} aria-valuemax={quota.limit} aria-valuenow={Math.min(quota.used, quota.limit)} aria-label="Monthly quota used"><i style={{ width: `${Math.max(share * 100, quota.used ? 0.5 : 0)}%` }} /></div>
+      <p className="dev-hint">The quota resets on the first of each month (UTC). We email the organisation’s contact at 80% and 100%.</p>
+    </div>
+  )
+}
+
 export function UsagePanel({ me }: { me: Me }) {
   const [days, setDays] = useState(30)
   const [usage, setUsage] = useState<Usage | null>(null)
@@ -174,6 +191,7 @@ export function UsagePanel({ me }: { me: Me }) {
         <p className="dev-sub">Calls made with your keys.</p>
         <RangePicker days={days} onChange={setDays} />
       </div>
+      <QuotaMeter quota={me.quota} />
       {error && <p className="dev-error" role="alert">{error}</p>}
       {!usage && !error && <p className="dev-empty" aria-busy="true">Loading…</p>}
       {usage && (
