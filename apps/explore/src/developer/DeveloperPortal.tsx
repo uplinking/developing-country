@@ -127,6 +127,16 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
       <main className="dev-auth__card">
         <h1>{signup ? 'Create your developer account' : 'Sign in'}</h1>
         <p className="dev-sub">{signup ? 'Free API access to Sri Lanka’s public data.' : 'Welcome back.'}</p>
+        {providers.length > 0 && (
+          <>
+            {providers.map((provider) => (
+              <button key={provider} type="button" className="dev-button dev-button--quiet dev-button--wide" disabled={busy} onClick={() => void social(provider)}>
+                Continue with {provider === 'github' ? 'GitHub' : provider.charAt(0).toUpperCase() + provider.slice(1)}
+              </button>
+            ))}
+            <p className="dev-or"><span>or use email</span></p>
+          </>
+        )}
         <form className="dev-form" onSubmit={submit}>
           {signup && (
             <>
@@ -139,11 +149,6 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
           {error && <p className="dev-error" role="alert">{error}</p>}
           <button type="submit" className="dev-button dev-button--wide" disabled={busy}>{busy ? 'One moment…' : signup ? 'Create account' : 'Sign in'}</button>
         </form>
-        {providers.map((provider) => (
-          <button key={provider} type="button" className="dev-button dev-button--quiet dev-button--wide" disabled={busy} onClick={() => void social(provider)}>
-            Continue with {provider === 'github' ? 'GitHub' : provider.charAt(0).toUpperCase() + provider.slice(1)}
-          </button>
-        ))}
         <p className="dev-auth__switch">
           {signup ? 'Already registered?' : 'New here?'}{' '}
           <button type="button" onClick={() => { setMode(signup ? 'signin' : 'signup'); setError(null) }}>{signup ? 'Sign in' : 'Create an account'}</button>
