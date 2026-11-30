@@ -100,7 +100,6 @@ interface Options {
 export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island: IslandScene, options: Options): () => void {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' })
   const narrow = () => host.clientWidth < 760
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, narrow() ? 1.5 : 2))
   renderer.setClearColor(options.background, 1)
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFSoftShadowMap
@@ -245,11 +244,11 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
   const camera = new PerspectiveCamera(20, 1, 1, 2000)
   const target = new Vector3(100, 14, 74)
   let distance = 600
-  const frame = () => {
+  // Aim the camera at the host's current size. Cheap, so it runs on every step of a resize; the
+  // drawing buffer keeps its old size meanwhile and the canvas stretches it until `resizeBuffer`.
+  const reframe = () => {
     const w = host.clientWidth, h = host.clientHeight
     if (!w || !h) return
-    renderer.setSize(w, h, false)
-    sky.resize(renderer)
     // The host can bleed past the bottom of its section to give the falling river room. Frame the
     // island on the section alone and let the extra rows render below it.
     const bleed = Math.min(h / 2, Math.max(0, parseFloat(getComputedStyle(host).getPropertyValue('--scene-bleed')) || 0))
@@ -264,7 +263,6 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
     camera.updateProjectionMatrix()
     // Only the far coast takes on the haze; the rest stays crisp, in focus in the clear evening light.
     if (scene.fog instanceof Fog) { scene.fog.near = distance + 110; scene.fog.far = distance + 640 }
-    renderer.shadowMap.needsUpdate = true
   }
   const pitch = 0.36
   let yaw = 0
@@ -304,6 +302,10 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
   let lastPaint = -1
   let lastRows = -1
   let rows = spillRows(spillProgress(window.scrollY, host.clientHeight))
+  // The water's own clock. Scrolling speeds it up, within a limit, and never runs it backwards.
+  let flow = 0
+  let boost = 0
+  let lastScrolled = window.scrollY
   const tick = (now: number) => {
     raf = 0
     const dt = Math.min(0.05, (now - last) / 1000)
@@ -323,10 +325,15 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
         c.mesh.position.x += c.speed * dt
         if (c.mesh.position.x > ISLAND.width + 30) c.mesh.position.x = -40
       }
-      rows += (rowsGoal - rows) * Math.min(1, dt * 5)
-      // Scrolling pushes the water along on top of its own steady flow. Repaint in small steps of
-      // flow, and at once when the pour grows, so a new row never shows before its gaps are cut.
-      const flow = time + scrolled * 0.01
+      // The pour keeps up with the page, so it doesn't trail the scroll.
+      rows += (rowsGoal - rows) * Math.min(1, dt * 12)
+      // Scrolling hurries the water: up to two and a half times its steady pace however fast the page
+      // moves, so a flick reads as a rush, not a strobe. Repaint in small steps of flow, and at once
+      // when the pour grows, so a new row never shows before its gaps are cut.
+      const speed = dt > 0 ? Math.abs(scrolled - lastScrolled) / dt : 0
+      lastScrolled = scrolled
+      boost += (Math.min(1.5, speed / 800) - boost) * Math.min(1, dt * 4)
+      flow += dt * (1 + boost)
       if (Math.abs(flow - lastPaint) > 0.08 || Math.abs(rows - lastRows) > 0.5) { paint(flow, rows); lastPaint = flow; lastRows = rows }
       if (!dragging) drag -= drag * Math.min(1, dt * 0.8)
       yaw += (islandYaw(drag) + Math.sin(time * 0.12) * 0.015 - yaw) * Math.min(1, dt * 6)
@@ -351,15 +358,38 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
     if (visible) wake()
   }
   document.addEventListener('visibilitychange', onVisibility)
-  const resized = new ResizeObserver(() => { frame(); wake() })
+  // Reallocating a full-resolution drawing buffer costs tens of milliseconds and clears it, so a
+  // resize only re-aims the camera until the size settles, then resizes the buffer once and draws
+  // into it straight away, in the same task, so the island never shows blank.
+  const resizeBuffer = () => {
+    const w = host.clientWidth, h = host.clientHeight
+    if (!w || !h) return
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, narrow() ? 1.5 : 2))
+    renderer.setSize(w, h, false)
+    sky.resize(renderer)
+    reframe()
+    place(yaw)
+    sky.frame(camera)
+    renderer.render(scene, camera)
+  }
+  let settle = 0
+  const resized = new ResizeObserver(() => {
+    reframe()
+    wake()
+    window.clearTimeout(settle)
+    settle = window.setTimeout(resizeBuffer, 150)
+  })
   resized.observe(host)
 
   paint(0, rows)
-  frame()
+  // The sun and its shadow camera never move, so the shadows are drawn once, with the first frame.
+  renderer.shadowMap.needsUpdate = true
+  resizeBuffer()
   wake()
 
   return () => {
     if (raf) cancelAnimationFrame(raf)
+    window.clearTimeout(settle)
     seen.disconnect()
     resized.disconnect()
     document.removeEventListener('visibilitychange', onVisibility)

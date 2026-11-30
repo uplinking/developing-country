@@ -106,6 +106,22 @@ describe('Lanka island scene', () => {
     expect(last.thin / last.cells).toBeGreaterThan(middle.thin / middle.cells)
     expect(last.thin / last.cells).toBeGreaterThan(96)
   })
+
+  test('clouds drift clear of every mountain, tree and tower under their path', () => {
+    const t = island.terrain.positions
+    for (const cloud of island.clouds) {
+      let lowest = Infinity, near = Infinity, far = -Infinity
+      for (let i = 0; i < cloud.positions.length; i += 3) {
+        lowest = Math.min(lowest, cloud.y + cloud.positions[i + 1])
+        near = Math.min(near, cloud.z + cloud.positions[i + 2])
+        far = Math.max(far, cloud.z + cloud.positions[i + 2])
+      }
+      // A cloud crosses every x as it drifts, so any ground in its band of z must sit below it.
+      for (let i = 0; i < t.length; i += 3) {
+        if (t[i + 2] >= near && t[i + 2] <= far) expect(t[i + 1]).toBeLessThan(lowest)
+      }
+    }
+  })
 })
 
 describe('Lanka island motion', () => {

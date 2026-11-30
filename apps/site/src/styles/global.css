@@ -137,8 +137,16 @@ main { min-height: 70vh; }
   cursor: grab;
   touch-action: pan-y;
   transition: opacity .9s ease;
-  /* The falling river thins to drops by itself; this only softens the last of them at the canvas's edge. */
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+/* The falling river thins to drops by itself; this only softens the last of them at the canvas's
+   edge. A paper overlay, not a mask: a masked canvas costs an extra full-size pass every frame. */
+.report-hero__scene::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 48px;
+  background: linear-gradient(transparent, var(--report-paper));
+  content: '';
+  pointer-events: none;
 }
 .report-hero__scene[data-ready] canvas { opacity: 1; }
 .report-hero__scene[data-dragging] canvas { cursor: grabbing; }
