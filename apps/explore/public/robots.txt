@@ -3,4 +3,8 @@ User-agent: *
 Disallow: /api/auth/
 Disallow: /oauth2/
 Disallow: /mcp
+# The table export API: one CSV and one metadata file per table, and every ?filter is
+# another URL. Scripts fetch these directly; crawlers only repeat the same rows.
+# The tables' own pages on developing-country.org/data are the ones to index.
+Disallow: /api/tables/
 Allow: /

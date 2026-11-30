@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { serveTables, toCsv, listTables } from './tableExport'
+import { serveTables, tableCacheKey, toCsv, listTables, TABLE_CACHE_CONTROL } from './tableExport'
 import type { Env } from './types'
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public', import.meta.url))
@@ -102,5 +102,71 @@ describe('table export', () => {
       [{ a: 'Colombo, Western', b: null }, { a: 'say "hi"', b: 2 }],
     )
     expect(csv).toBe('a,b\r\n"Colombo, Western",\r\n"say ""hi""",2\r\n')
+  })
+})
+
+describe('table export edge cache', () => {
+  function memoryCache() {
+    const store = new Map<string, Response>()
+    return {
+      store,
+      async match(key: Request) {
+        return store.get(key.url)?.clone()
+      },
+      async put(key: Request, response: Response) {
+        store.set(key.url, response)
+      },
+    }
+  }
+
+  function cachedGet(path: string, cache: ReturnType<typeof memoryCache>, method = 'GET') {
+    const request = new Request(`https://explore.developing-country.org${path}`, { method })
+    return serveTables(request, env(), new URL(`https://x${path}`).pathname, { cache })
+  }
+
+  test('keys the same filters in any order to one entry', () => {
+    const a = tableCacheKey(new URL('https://e.org/api/tables/x.csv?year=2020&district=Colombo'), '/api/tables/x.csv/')
+    const b = tableCacheKey(new URL('https://e.org/api/tables/x.csv?district=Colombo&year=2020'), '/api/tables/x.csv')
+    expect(a).toBe(b)
+    expect(a).toBe('https://e.org/api/tables/x.csv?district=Colombo&year=2020')
+  })
+
+  test('stores a CSV once and answers the repeat from the cache', async () => {
+    const cache = memoryCache()
+    const first = await cachedGet('/api/tables/ccpi-monthly.csv', cache)
+    expect(first.status).toBe(200)
+    expect(first.headers.get('Cache-Control')).toBe(TABLE_CACHE_CONTROL)
+    expect(cache.store.size).toBe(1)
+    const body = await first.text()
+
+    const env404 = { ASSETS: { fetch: async () => new Response('gone', { status: 404 }) } } as unknown as Env
+    const repeat = await serveTables(new Request('https://explore.developing-country.org/api/tables/ccpi-monthly.csv'), env404, '/api/tables/ccpi-monthly.csv', { cache })
+    expect(repeat.status).toBe(200)
+    expect(await repeat.text()).toBe(body)
+  })
+
+  test('HEAD shares the GET entry and has no body', async () => {
+    const cache = memoryCache()
+    const head = await cachedGet('/api/tables/ccpi-monthly.csv', cache, 'HEAD')
+    expect(head.status).toBe(200)
+    expect(head.headers.get('X-Row-Count')).not.toBeNull()
+    expect(await head.text()).toBe('')
+    expect(cache.store.size).toBe(1)
+    expect((await cachedGet('/api/tables/ccpi-monthly.csv', cache)).headers.get('Content-Type')).toContain('text/csv')
+  })
+
+  test('does not store errors', async () => {
+    const cache = memoryCache()
+    expect((await cachedGet('/api/tables/no-such-table.csv', cache)).status).toBe(404)
+    expect((await cachedGet('/api/tables/ccpi-monthly.csv?not_a_field=1', cache)).status).toBe(400)
+    expect(cache.store.size).toBe(0)
+  })
+})
+
+describe('explorer robots.txt', () => {
+  test('keeps crawlers off the table export API but not the listing', () => {
+    const robots = readFileSync(`${PUBLIC_DIR}/robots.txt`, 'utf8')
+    expect(robots).toContain('Disallow: /api/tables/\n')
+    expect(robots).not.toMatch(/Disallow: \/api\/tables$/m)
   })
 })

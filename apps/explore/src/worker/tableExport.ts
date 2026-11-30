@@ -223,7 +223,7 @@ function metadata(origin: string, datasetId: string, entry: CatalogEntry, result
 function jsonResponse(body: object, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': TABLE_CACHE_CONTROL },
   })
 }
 
@@ -239,12 +239,50 @@ function errorResponse(error: ApiError): Response {
   })
 }
 
-export async function serveTables(request: Request, env: Env, path: string): Promise<Response> {
+/**
+ * Responses the edge keeps for an hour, so crawlers and scripts that fetch the same table
+ * again are answered from Cloudflare's cache instead of re-running the select. Browsers keep
+ * five minutes. A Worker's own responses are not cached by the CDN on their way out, so the
+ * Worker stores them itself with the Cache API.
+ */
+export const TABLE_CACHE_CONTROL = 'public, max-age=300, s-maxage=3600'
+
+type TableCacheOptions = {
+  ctx?: Pick<ExecutionContext, 'waitUntil'>
+  cache?: Pick<Cache, 'match' | 'put'> | null
+}
+
+function defaultCache(): Cache | null {
+  return typeof caches === 'undefined' ? null : caches.default
+}
+
+/** One cache entry per table and filter set: the query string is sorted, a trailing slash dropped. */
+export function tableCacheKey(url: URL, path: string): string {
+  const params = [...url.searchParams].sort(([a, av], [b, bv]) => (a === b ? av.localeCompare(bv) : a.localeCompare(b)))
+  const query = new URLSearchParams(params).toString()
+  return `${url.origin}${path.replace(/\/+$/, '')}${query ? `?${query}` : ''}`
+}
+
+export async function serveTables(request: Request, env: Env, path: string, options: TableCacheOptions = {}): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS })
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method not allowed', { status: 405, headers: { ...CORS_HEADERS, Allow: 'GET, HEAD, OPTIONS' } })
   }
   const url = new URL(request.url)
+  const cache = options.cache === undefined ? defaultCache() : options.cache
+  const cacheKey = new Request(tableCacheKey(url, path), { method: 'GET' })
+  const hit = cache ? await cache.match(cacheKey) : undefined
+  const response = hit ?? (await buildTableResponse(env, path, url))
+  if (!hit && cache && response.status === 200) {
+    const stored = cache.put(cacheKey, response.clone())
+    if (options.ctx) options.ctx.waitUntil(stored)
+    else await stored
+  }
+  if (request.method === 'HEAD') return new Response(null, { status: response.status, headers: response.headers })
+  return response
+}
+
+async function buildTableResponse(env: Env, path: string, url: URL): Promise<Response> {
   const origin = url.origin
   try {
     const trimmed = path.replace(/\/+$/, '')
@@ -264,14 +302,13 @@ export async function serveTables(request: Request, env: Env, path: string): Pro
       ...CORS_HEADERS,
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${datasetId}.csv"`,
-      'Cache-Control': 'public, max-age=300',
+      'Cache-Control': TABLE_CACHE_CONTROL,
       Link: links.join(', '),
       'X-Row-Count': String(result.count),
     })
     if (reuse) headers.set('X-Licence-Status', reuse.status)
     if (version) headers.set('X-Dataset-Version', version)
-    const body = toCsv(result.field_schema, result.rows)
-    return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers })
+    return new Response(toCsv(result.field_schema, result.rows), { status: 200, headers })
   } catch (error) {
     if (error instanceof ApiError) return errorResponse(error)
     console.error('table_export_failed', error)
