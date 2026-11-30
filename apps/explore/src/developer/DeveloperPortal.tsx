@@ -105,6 +105,14 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
 
   const social = async (provider: string) => {
     setError(null)
+    if (mode === 'signup') {
+      // The organisation comes first on this form, so it is required for a
+      // provider sign-up too, and kept for when the provider sends them back.
+      if (name.trim().length < 2) return setError('Enter your company or organisation.')
+      const problem = websiteProblem(website)
+      if (problem) return setError(problem)
+      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
+    }
     setBusy(true)
     try {
       const next = appUrl('/developers')
@@ -127,21 +135,21 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
       <main className="dev-auth__card">
         <h1>{signup ? 'Create your developer account' : 'Sign in'}</h1>
         <p className="dev-sub">{signup ? 'Free API access to Sri Lanka’s public data.' : 'Welcome back.'}</p>
-        {providers.length > 0 && (
-          <>
-            {providers.map((provider) => (
-              <button key={provider} type="button" className="dev-button dev-button--quiet dev-button--wide" disabled={busy} onClick={() => void social(provider)}>
-                Continue with {provider === 'github' ? 'GitHub' : provider.charAt(0).toUpperCase() + provider.slice(1)}
-              </button>
-            ))}
-            <p className="dev-or"><span>or use email</span></p>
-          </>
-        )}
         <form className="dev-form" onSubmit={submit}>
           {signup && (
             <>
-              <Field label="Company"><input type="text" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} autoComplete="organization" /></Field>
+              <Field label="Company/Organisation"><input type="text" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} autoComplete="organization" /></Field>
               <Field label="Website"><input type="text" required inputMode="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.org" autoComplete="url" /></Field>
+            </>
+          )}
+          {providers.length > 0 && (
+            <>
+              {providers.map((provider) => (
+                <button key={provider} type="button" className="dev-button dev-button--quiet dev-button--wide" disabled={busy} onClick={() => void social(provider)}>
+                  Continue with {provider === 'github' ? 'GitHub' : provider.charAt(0).toUpperCase() + provider.slice(1)}
+                </button>
+              ))}
+              <p className="dev-or"><span>or use email</span></p>
             </>
           )}
           <Field label="Email"><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" /></Field>
@@ -198,7 +206,7 @@ function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
         <h1>Who is building?</h1>
         <p className="dev-sub">Signed in as {me.email}. Tell us the organisation the keys are for.</p>
         <form className="dev-form" onSubmit={(event) => { event.preventDefault(); const problem = websiteProblem(website); if (problem) setError(problem); else void register(name, website) }}>
-          <Field label="Company"><input type="text" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} autoComplete="organization" /></Field>
+          <Field label="Company/Organisation"><input type="text" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} autoComplete="organization" /></Field>
           <Field label="Website"><input type="text" required inputMode="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.org" autoComplete="url" /></Field>
           {error && <p className="dev-error" role="alert">{error}</p>}
           <button type="submit" className="dev-button dev-button--wide" disabled={busy}>{busy ? 'One moment…' : 'Continue'}</button>

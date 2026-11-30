@@ -246,7 +246,7 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
   if (path === '/organisation' && method === 'POST') {
     if (await registry.organisationOf(email)) throw new PortalError(409, 'already_registered', 'This account already has an organisation.')
     const input = await body(request)
-    const name = text(input.name, 'name', 'Company name', 2, 80)
+    const name = text(input.name, 'name', 'Company or organisation name', 2, 80)
     const site = await ports.website.check(typeof input.website === 'string' ? input.website : '')
     if (!site.ok) throw new PortalError(422, 'invalid_field', site.reason, { field: 'website' })
     const org: Organisation = { id: newId('org'), ownerEmail: email, name, website: site.url, contactEmail: email, status: 'active', createdAt: nowIso }
@@ -271,7 +271,7 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
   if (path === '/organisation' && method === 'PATCH') {
     const input = await body(request)
     const patch: { name?: string; website?: string } = {}
-    if (input.name !== undefined) patch.name = text(input.name, 'name', 'Company name', 2, 80)
+    if (input.name !== undefined) patch.name = text(input.name, 'name', 'Company or organisation name', 2, 80)
     if (input.website !== undefined) {
       const site = await ports.website.check(typeof input.website === 'string' ? input.website : '')
       if (!site.ok) throw new PortalError(422, 'invalid_field', site.reason, { field: 'website' })
