@@ -117,7 +117,7 @@ export default {
     if (path === '/mcp' || path === '/mcp/') return handleMcp(req, env, ctx)
     if (path === '/api/session/ws' || path === '/api/session/ws/') return handleSessionWs(req, env)
     if (path.startsWith('/api/datasets/')) return serveScheduledData(req, env, path)
-    if (path === '/api/tables' || path.startsWith('/api/tables/')) return serveTables(req, env, path)
+    if (path === '/api/tables' || path.startsWith('/api/tables/')) return serveTables(req, env, path, { ctx })
     if (path.startsWith('/api/')) return handleApi(req, env, ctx)
 
     const cors =
