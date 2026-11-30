@@ -99,7 +99,8 @@ their organisation.
    the organisation is registered straight after.
 3. Two environments exist from the start, Development and Production. Up to
    six per organisation, ten active keys per environment (plus up to ten
-   still retiring after a rotation).
+   still retiring after a rotation). An organisation can send 20 invitations
+   a day.
 4. Create, rename, restrict to websites, rotate and revoke keys.
 5. Usage: calls per day, and by key, environment, endpoint and dataset.
 
@@ -242,13 +243,22 @@ Both take effect within a minute (the key cache).
 
 ## Request log
 
-Every keyed call is kept for seven days: time, path and query, status, problem
-code, duration and request id (`dev_request_log`). The console's Logs page
-filters by key and by errors, and finds one call by the `X-Request-Id` a
-developer quotes. Keys are never written to it. Calls turned away at the door
-(revoked, expired, suspended, rate-limited, over quota) are counted in usage
-but not logged one by one. Old rows are dropped as new ones are written, so
-nothing needs scheduling.
+Failed keyed calls are kept for seven days: time, path and query, status,
+problem code, duration and request id (`dev_request_log`). The console's
+Errors page filters by key and finds one call by the `X-Request-Id` a
+developer quotes. Keys are never written to it. Successful calls are counted
+(Usage) but not listed: logging each one would triple the database writes per
+call. Calls turned away at the door (revoked, expired, suspended,
+rate-limited, over quota) are counted but not logged; those over a limit are
+counted by a one-in-twenty sample. Rows past seven days are hidden at once and
+deleted as new ones are written, so nothing needs scheduling.
+
+### What a call costs
+
+One D1 upsert per answered call (the daily counter), plus two more rows when a
+call fails (the log and its indexes). At 100 million calls a month that is
+about $50 of D1 writes; logging every call would have been about $450.
+Analytics Engine carries the per-call detail (`scripts/api-usage.sql`).
 
 ## Change policy
 

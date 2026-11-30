@@ -53,6 +53,12 @@ export interface Kit {
   portalCall(identity: Identity | null, method: string, path: string, body?: object, headers?: Record<string, string>): Promise<Response>
 }
 
+/** Stands in for the random sample of over-limit calls: picks exactly every twentieth, so counts are predictable. */
+function everyTwentieth(): () => number {
+  let seen = 0
+  return () => (++seen % 20 === 0 ? 0 : 1)
+}
+
 export const verified = (email: string): Identity => ({ email, emailVerified: true, mode: 'user' })
 export const unverified = (email: string): Identity => ({ email, emailVerified: false, mode: 'user' })
 
@@ -78,7 +84,7 @@ export function makeKit(options: { limits?: Record<EnvironmentKind, { limit: num
   const gateway: GatewayPorts = {
     keys: makeKeyDirectory(d1, now),
     limiter: makeMemoryLimiter(now, options.limits),
-    recorder: options.recorder ?? recordToAll(makeUsageCounter(d1, () => 0), makeAnalyticsRecorder(analytics)),
+    recorder: options.recorder ?? recordToAll(makeUsageCounter(d1, () => 0, everyTwentieth()), makeAnalyticsRecorder(analytics)),
     tables: { read: (datasetId, params) => fullTable(env, datasetId, params), aggregate: (args) => queryData(env, args, { maxRows: PRESENTATION_MAX_ROWS }) },
     spatial: { collection: (path) => loadFc(env, path) },
     quota: { crossed: async (orgId, month, level) => void notices.push({ orgId, month, level }) },
@@ -93,7 +99,7 @@ export function makeKit(options: { limits?: Record<EnvironmentKind, { limit: num
     audit: makeAuditLog(d1),
     terms: makeTermsLedger(d1),
     rules: makeDatasetRules(d1),
-    requests: makeRequestLog(d1),
+    requests: makeRequestLog(d1, now),
     mailer: { configured: true, send: async (mail) => void mails.push(mail) },
     bot: options.bot ?? { siteKey: null, verify: async () => true },
     usage: makeUsageReader(d1),

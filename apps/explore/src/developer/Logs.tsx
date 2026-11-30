@@ -1,11 +1,11 @@
-// Recent API calls for this organisation: what was called, what came back, and
-// the request id to quote when something looks wrong.
+// Failed API calls for this organisation: what was called, what came back, and
+// the request id to quote. Successful calls are counted on the Usage page, not
+// listed here.
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { portal, type LoggedRequest, type Me } from './api'
 
 export function LogsPanel({ me }: { me: Me }) {
-  const [failed, setFailed] = useState(false)
   const [key, setKey] = useState('')
   const [lookup, setLookup] = useState('')
   const [requestId, setRequestId] = useState('')
@@ -16,19 +16,18 @@ export function LogsPanel({ me }: { me: Me }) {
   useEffect(() => {
     let current = true
     setError(null)
-    portal.logs({ failed, key: key || undefined, requestId: requestId || undefined }).then(
+    portal.logs({ key: key || undefined, requestId: requestId || undefined }).then(
       (result) => current && setRequests(result.requests),
       (caught: unknown) => current && setError(caught instanceof Error ? caught.message : 'Could not load the log.'),
     )
     return () => {
       current = false
     }
-  }, [failed, key, requestId])
+  }, [key, requestId])
 
   return (
     <div className="dev-stack">
       <div className="dev-filters">
-        <label className="dev-check"><input type="checkbox" checked={failed} onChange={(event) => setFailed(event.target.checked)} /> Errors only</label>
         <label className="dev-sort">Key{' '}
           <select value={key} onChange={(event) => setKey(event.target.value)}>
             <option value="">All keys</option>
@@ -42,7 +41,7 @@ export function LogsPanel({ me }: { me: Me }) {
       </div>
       {error && <p className="dev-error" role="alert">{error}</p>}
       {!requests && !error && <p className="dev-empty" aria-busy="true">Loading…</p>}
-      {requests && requests.length === 0 && <p className="dev-empty">{requestId ? 'No call with that request id in the last ' + me.limits.request_log_days + ' days.' : 'No calls yet.'}</p>}
+      {requests && requests.length === 0 && <p className="dev-empty">{requestId ? 'No failed call with that request id in the last ' + me.limits.request_log_days + ' days.' : 'No failed calls. When a call returns an error it is listed here.'}</p>}
       {requests && requests.length > 0 && (
         <div className="dev-table-wrap">
           <table className="dev-table">
@@ -61,7 +60,7 @@ export function LogsPanel({ me }: { me: Me }) {
           </table>
         </div>
       )}
-      <p className="dev-hint">Calls are kept for {me.limits.request_log_days} days. Every response carries its id in the <code>X-Request-Id</code> header. Keys are never recorded here.</p>
+      <p className="dev-hint">Failed calls are kept for {me.limits.request_log_days} days; successful ones are counted under Usage. Every response carries its id in the <code>X-Request-Id</code> header. Keys are never recorded here.</p>
     </div>
   )
 }

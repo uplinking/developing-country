@@ -46,5 +46,7 @@ describe('JavaScript client', () => {
     expect(error).toBeInstanceOf(DevelopingCountryError)
     expect(error).toMatchObject({ status: 404, code: 'unknown_dataset', requestId: expect.any(String) })
     expect(() => new DevelopingCountry({})).toThrow('apiKey is required')
+    // A link to another host never receives the key.
+    await expect(dc.json('https://evil.example/v1/datasets')).rejects.toThrow('refusing to send the API key')
   })
 })

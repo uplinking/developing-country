@@ -291,9 +291,9 @@ describe('refused calls', () => {
     expect(ok.status).toBe(200)
     expect(ok.headers.get('X-Quota-Used')).toBe('0')
     expect((kit.db.sqlite.query('SELECT COUNT(*) AS n FROM dev_request_log WHERE key_id = ?').get(leaked.id) as { n: number }).n).toBe(0)
-    // They are still counted, as one row per status, so the developer can see them.
+    // They still show in usage: the first three as they are, the 37 over the limit by a one-in-twenty sample counted as twenty.
     const counted = kit.db.sqlite.query('SELECT status, calls FROM dev_usage_daily WHERE key_id = ? ORDER BY status').all(leaked.id)
-    expect(counted).toEqual([{ status: 401, calls: 3 }, { status: 429, calls: 37 }])
+    expect(counted).toEqual([{ status: 401, calls: 3 }, { status: 429, calls: 20 }])
   })
 
   test('last month’s count does not carry into the new month, and odd dataset ids are just unknown', async () => {
@@ -334,7 +334,7 @@ describe('calls without a key', () => {
 })
 
 describe('request log', () => {
-  test('a developer can look up recent calls, failures only, or one request id; never another organisation’s', async () => {
+  test('keeps failed calls, findable by request id; successes are only counted; never another organisation’s', async () => {
     const kit = makeKit()
     const org = await register(kit)
     const other = await register(kit, 'b@example.org', 'Bravo')
@@ -342,30 +342,71 @@ describe('request log', () => {
     const theirs = await other.key('production')
     await kit.api('/v1/datasets/ccpi-monthly/rows?limit=1&sort=-period', bearer(key.secret))
     const failed = await kit.api('/v1/datasets/ccpi-monthly/rows?nope=1', bearer(key.secret))
-    const theirCall = await kit.api('/v1/datasets', bearer(theirs.secret))
+    const theirFailure = await kit.api('/v1/datasets/nope', bearer(theirs.secret))
     await kit.settle()
     const requestId = failed.headers.get('X-Request-Id')!
 
-    const all = ((await (await kit.portalCall(org.identity, 'GET', '/logs')).json()) as Json).requests as Json[]
-    expect(all).toHaveLength(2)
-    expect(all.find((entry) => entry.status === 200)).toMatchObject({ key_id: key.id, path: '/v1/datasets/ccpi-monthly/rows?limit=1&sort=-period', code: '' })
-    const failures = ((await (await kit.portalCall(org.identity, 'GET', '/logs?failed=1')).json()) as Json).requests as Json[]
-    expect(failures).toEqual([expect.objectContaining({ id: requestId, status: 400, code: 'unknown_parameter', path: '/v1/datasets/ccpi-monthly/rows?nope=1' })])
+    const mine = ((await (await kit.portalCall(org.identity, 'GET', '/logs')).json()) as Json).requests as Json[]
+    expect(mine).toEqual([expect.objectContaining({ id: requestId, key_id: key.id, status: 400, code: 'unknown_parameter', path: '/v1/datasets/ccpi-monthly/rows?nope=1' })])
     expect(((await (await kit.portalCall(org.identity, 'GET', `/logs?request_id=${requestId}`)).json()) as Json).requests).toHaveLength(1)
-    expect(((await (await kit.portalCall(org.identity, 'GET', `/logs?request_id=${theirCall.headers.get('X-Request-Id')}`)).json()) as Json).requests).toHaveLength(0)
+    expect(((await (await kit.portalCall(org.identity, 'GET', `/logs?request_id=${theirFailure.headers.get('X-Request-Id')}`)).json()) as Json).requests).toHaveLength(0)
+    expect(((await (await kit.portalCall(org.identity, 'GET', `/logs?key=${theirs.id}`)).json()) as Json).requests).toHaveLength(0)
     // No key or secret is ever written to the log.
     expect(JSON.stringify(kit.db.sqlite.query('SELECT * FROM dev_request_log').all())).not.toContain(key.secret.split('_').at(-1)!)
   })
 
-  test('old entries are dropped on write', async () => {
+  test('entries past the retention period are neither shown nor kept, even for an organisation that has gone quiet', async () => {
     const kit = makeKit()
-    const key = await (await register(kit)).key('production')
-    await kit.api('/v1/datasets?limit=1', bearer(key.secret))
+    const quiet = await register(kit)
+    const busy = await register(kit, 'b@example.org', 'Bravo')
+    const quietKey = await quiet.key('production')
+    const busyKey = await busy.key('production')
+    await kit.api('/v1/datasets/nope', bearer(quietKey.secret))
     await kit.settle()
+    const rows = () => (kit.db.sqlite.query('SELECT COUNT(*) AS n FROM dev_request_log').get() as { n: number }).n
+    expect(rows()).toBe(1)
+
     kit.clock.now += (PORTAL_LIMITS.requestLogDays + 1) * 86_400_000
-    await kit.api('/v1/datasets?limit=2', bearer(key.secret))
+    expect(((await (await kit.portalCall(quiet.identity, 'GET', '/logs')).json()) as Json).requests).toHaveLength(0)
+    // Someone else's traffic clears it out.
+    await kit.api('/v1/datasets?limit=1', bearer(busyKey.secret))
     await kit.settle()
-    expect((kit.db.sqlite.query('SELECT COUNT(*) AS n FROM dev_request_log').get() as { n: number }).n).toBe(1)
+    expect(rows()).toBe(0)
+  })
+})
+
+describe('email and key races', () => {
+  test('invitations are rationed per day', async () => {
+    const kit = makeKit()
+    const org = await register(kit)
+    let last = 201
+    for (let n = 0; n <= PORTAL_LIMITS.invitationsPerDay; n++) last = (await kit.portalCall(org.identity, 'POST', '/members', { email: `person${n}@example.org` })).status
+    expect(last).toBe(429)
+    expect(kit.mails.filter((mail) => mail.subject.includes('added'))).toHaveLength(PORTAL_LIMITS.invitationsPerDay)
+    kit.clock.now += 25 * 3_600_000
+    expect((await kit.portalCall(org.identity, 'POST', '/members', { email: 'tomorrow@example.org' })).status).toBe(201)
+  })
+
+  test('rotating a key twice yields one replacement, and the key cap is part of the insert', async () => {
+    const kit = makeKit()
+    const org = await register(kit)
+    const key = await org.key('production')
+    const mint = (id: string) => ({ id, orgId: org.orgId, environmentId: org.environments.production, name: 'x', secretHash: 'h', hint: 'hint', createdAt: '2026-12-01', allowedOrigins: [] })
+    expect(await kit.portal.registry.rotateKey(key.id, mint('aaaaaaaaaaaa'), '2026-12-02T00:00:00Z')).toBe(true)
+    expect(await kit.portal.registry.rotateKey(key.id, mint('bbbbbbbbbbbb'), '2026-12-02T00:00:00Z')).toBe(false)
+    expect(await kit.portal.registry.keyById('bbbbbbbbbbbb')).toBeNull()
+    expect(await kit.portal.registry.addKey(mint('cccccccccccc'), 1)).toBe(false)
+    expect(await kit.portal.registry.addKey(mint('cccccccccccc'), 2)).toBe(true)
+  })
+
+  test('a member change names its organisation, so it cannot land on someone who has moved', async () => {
+    const kit = makeKit()
+    const a = await register(kit, 'a@example.org', 'Alpha')
+    const b = await register(kit, 'b@example.org', 'Bravo')
+    await join(kit, b.identity, 'mover@example.org')
+    await kit.portal.team.remove(a.orgId, 'mover@example.org')
+    await kit.portal.team.setRole(a.orgId, 'mover@example.org', 'admin')
+    expect(await kit.portal.team.membership('mover@example.org')).toMatchObject({ orgId: b.orgId, role: 'member' })
   })
 })
 

@@ -19,6 +19,8 @@ export const TERMS_VERSION = '2026-12-01'
 
 export const PORTAL_LIMITS = {
   membersPerOrganisation: 25,
+  /** Invitation emails an organisation may cause in a day. */
+  invitationsPerDay: 20,
   datasetsPerKey: 50,
   requestLogDays: 7,
   environmentsPerOrganisation: 6,

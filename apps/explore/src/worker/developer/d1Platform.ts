@@ -1,6 +1,7 @@
 // D1 adapters for the second step of the developer platform: teams, audit,
 // terms, dataset rules and the request log. Tables: migrations/0016.
 
+import { PORTAL_LIMITS } from './limits'
 import type { AuditEntry, AuditLog, DatasetRule, DatasetRules, LoggedRequest, Member, MemberRole, RequestLog, Team, TermsLedger } from './ports'
 
 interface MemberRow {
@@ -36,11 +37,11 @@ export function makeTeam(db: D1Database): Team {
     async activate(email) {
       await db.prepare(`UPDATE "dev_member" SET "status" = 'active' WHERE "email" = ?1`).bind(email).run()
     },
-    async setRole(email, role) {
-      await db.prepare(`UPDATE "dev_member" SET "role" = ?2 WHERE "email" = ?1 AND "role" != 'owner'`).bind(email, role).run()
+    async setRole(orgId, email, role) {
+      await db.prepare(`UPDATE "dev_member" SET "role" = ?2 WHERE "email" = ?1 AND "org_id" = ?3 AND "role" != 'owner'`).bind(email, role, orgId).run()
     },
-    async remove(email) {
-      await db.prepare(`DELETE FROM "dev_member" WHERE "email" = ?1 AND "role" != 'owner'`).bind(email).run()
+    async remove(orgId, email) {
+      await db.prepare(`DELETE FROM "dev_member" WHERE "email" = ?1 AND "org_id" = ?2 AND "role" != 'owner'`).bind(email, orgId).run()
     },
     async declineInvitation(email) {
       await db.prepare(`DELETE FROM "dev_member" WHERE "email" = ?1 AND "status" = 'invited'`).bind(email).run()
@@ -87,6 +88,10 @@ export function makeAuditLog(db: D1Database): AuditLog {
         .bind(orgId, limit)
         .all<{ org_id: string; at: string; actor_email: string; action: string; target: string; detail: string }>()
       return results.map((row): AuditEntry => ({ orgId: row.org_id, at: row.at, actor: row.actor_email, action: row.action, target: row.target, detail: row.detail }))
+    },
+    async countSince(orgId, action, since) {
+      const row = await db.prepare(`SELECT COUNT(*) AS "n" FROM "dev_audit" WHERE "org_id" = ?1 AND "action" = ?2 AND "at" >= ?3`).bind(orgId, action, since).first<{ n: number }>()
+      return Number(row?.n ?? 0)
     },
   }
 }
@@ -135,11 +140,13 @@ export function makeDatasetRules(db: D1Database): DatasetRules {
 type LogRow = { id: string; key_id: string; at: number; path: string; status: number; code: string; ms: number }
 const logged = (row: LogRow): LoggedRequest => ({ id: row.id, keyId: row.key_id, at: Number(row.at), path: row.path, status: row.status, code: row.code, ms: row.ms })
 
-export function makeRequestLog(db: D1Database): RequestLog {
+export function makeRequestLog(db: D1Database, now: () => number = Date.now): RequestLog {
+  // Rows past the retention period are never shown, even before they are pruned.
+  const oldest = () => now() - PORTAL_LIMITS.requestLogDays * 86_400_000
   return {
     async recent(orgId, filter) {
-      const where = [`"org_id" = ?1`]
-      const params: Array<string | number> = [orgId]
+      const where = [`"org_id" = ?1`, `"at" >= ?2`]
+      const params: Array<string | number> = [orgId, oldest()]
       if (filter.failedOnly) where.push(`"status" >= 400`)
       if (filter.keyId) {
         params.push(filter.keyId)
@@ -154,8 +161,8 @@ export function makeRequestLog(db: D1Database): RequestLog {
     },
     async find(orgId, requestId) {
       const row = await db
-        .prepare(`SELECT "id", "key_id", "at", "path", "status", "code", "ms" FROM "dev_request_log" WHERE "id" = ?1 AND "org_id" = ?2`)
-        .bind(requestId, orgId)
+        .prepare(`SELECT "id", "key_id", "at", "path", "status", "code", "ms" FROM "dev_request_log" WHERE "id" = ?1 AND "org_id" = ?2 AND "at" >= ?3`)
+        .bind(requestId, orgId, oldest())
         .first<LogRow>()
       return row ? logged(row) : null
     },

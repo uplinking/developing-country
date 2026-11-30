@@ -21,6 +21,14 @@ from typing import Any, Iterator
 __all__ = ["DevelopingCountry", "DevelopingCountryError"]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:  # a redirect could carry the key elsewhere
+        return None
+
+
+_NO_REDIRECTS = urllib.request.build_opener(_NoRedirect)
+
+
 class DevelopingCountryError(Exception):
     """An API error. Branch on ``code`` (stable); ``detail`` is for people."""
 
@@ -45,6 +53,10 @@ class DevelopingCountry:
     def request(self, path: str, query: dict[str, Any] | None = None, accept: str = "application/json") -> bytes:
         """One request. ``path`` is relative to the base URL, or a full URL (a ``links.next`` value)."""
         url = path if path.startswith("http") else f"{self.base_url}{path}"
+        # The key is only ever sent to the API it was made for, whatever link is followed.
+        ours, theirs = urllib.parse.urlsplit(self.base_url), urllib.parse.urlsplit(url)
+        if (theirs.scheme, theirs.netloc) != (ours.scheme, ours.netloc):
+            raise ValueError(f"refusing to send the API key to {theirs.scheme}://{theirs.netloc}")
         pairs = {k: ",".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v).lower() if isinstance(v, bool) else str(v) for k, v in (query or {}).items() if v is not None}
         if pairs:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode(pairs)
@@ -52,7 +64,7 @@ class DevelopingCountry:
         while True:
             req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.api_key}", "Accept": accept, "User-Agent": "developing-country-python/1"})
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                with _NO_REDIRECTS.open(req, timeout=self.timeout) as response:
                     return response.read()
             except urllib.error.HTTPError as error:
                 try:

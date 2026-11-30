@@ -416,7 +416,7 @@ function ResetPassword() {
 const NAV: Array<{ page: Page; label: string; title: string; group?: string }> = [
   { page: 'keys', label: 'API keys', title: 'API keys' },
   { page: 'usage', label: 'Usage', title: 'Usage' },
-  { page: 'logs', label: 'Logs', title: 'Logs' },
+  { page: 'logs', label: 'Errors', title: 'Failed calls' },
   { page: 'team', label: 'Team', title: 'Team', group: 'Organisation' },
   { page: 'activity', label: 'Activity', title: 'Activity' },
   { page: 'terms', label: 'Terms', title: 'API terms' },

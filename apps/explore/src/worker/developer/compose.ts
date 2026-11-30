@@ -73,7 +73,7 @@ export function portalPorts(env: Env, requestOrigin: string): PortalPorts {
     audit: makeAuditLog(env.DB),
     terms: makeTermsLedger(env.DB),
     rules: makeDatasetRules(env.DB),
-    requests: makeRequestLog(env.DB),
+    requests: makeRequestLog(env.DB, now),
     mailer: portalMailer(env),
     bot: makeBotCheck(env.TURNSTILE_SITE_KEY, env.TURNSTILE_SECRET_KEY),
     usage: makeUsageReader(env.DB),

@@ -124,6 +124,7 @@ export interface NewKeyRow {
   hint: string
   createdAt: string
   allowedOrigins: string[]
+  allowedDatasets?: string[]
 }
 
 export interface Registry {
@@ -136,13 +137,14 @@ export interface Registry {
   addEnvironment(environment: Environment): Promise<void>
   keysOf(orgId: string): Promise<ApiKeySummary[]>
   keyById(keyId: string): Promise<ApiKeySummary | null>
-  addKey(key: NewKeyRow): Promise<void>
+  /** Adds a key unless the environment already holds `maxActive` active ones. False if it was full. */
+  addKey(key: NewKeyRow, maxActive: number): Promise<boolean>
+  /** Issues `replacement` and starts the old key's grace period in one step. False if the old key was no longer active. */
+  rotateKey(oldKeyId: string, replacement: NewKeyRow, expiresAt: string): Promise<boolean>
   renameKey(keyId: string, name: string): Promise<void>
   setKeyOrigins(keyId: string, origins: string[]): Promise<void>
   setKeyDatasets(keyId: string, datasets: string[]): Promise<void>
   setMonthlyQuota(orgId: string, quota: number | null): Promise<void>
-  /** Rotation: the old key keeps working until `expiresAt`, and points at its replacement. */
-  retireKey(keyId: string, expiresAt: string, replacedBy: string): Promise<void>
   revokeKey(keyId: string, at: string): Promise<void>
   /** Owner only. Suspending never un-revokes a key. */
   setKeySuspended(keyId: string, suspended: boolean, reason: string | null): Promise<void>
@@ -216,8 +218,9 @@ export interface Team {
   activate(email: string): Promise<void>
   /** Withdraws an invitation that has not been taken up. */
   declineInvitation(email: string): Promise<void>
-  setRole(email: string, role: MemberRole): Promise<void>
-  remove(email: string): Promise<void>
+  /** Both act only on a member of `orgId`, so a check made a moment earlier cannot be turned on another organisation. */
+  setRole(orgId: string, email: string, role: MemberRole): Promise<void>
+  remove(orgId: string, email: string): Promise<void>
   /** The new owner becomes owner and the old one admin, only if `from` is still the owner and `to` still an active member. False if not. */
   transferOwnership(orgId: string, from: string, to: string): Promise<boolean>
 }
@@ -234,6 +237,7 @@ export interface AuditEntry {
 export interface AuditLog {
   record(entry: AuditEntry): Promise<void>
   recent(orgId: string, limit: number): Promise<AuditEntry[]>
+  countSince(orgId: string, action: string, since: string): Promise<number>
 }
 
 export interface TermsRecord {

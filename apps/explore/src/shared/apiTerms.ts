@@ -65,7 +65,7 @@ export const API_TERMS: TermsSection[] = [
   {
     title: 'What we record',
     paragraphs: [
-      'We keep your organisation’s details and members’ email addresses, a count of calls per key, endpoint and dataset, and a log of recent requests (the address called, the result and the time) for seven days so you can debug. We do not store the internet address a call came from.',
+      'We keep your organisation’s details and members’ email addresses, a count of calls per key, endpoint and dataset, and a log of failed requests (the address called, the result and the time) for seven days so you can debug. We do not store the internet address a call came from.',
     ],
   },
   {

@@ -180,12 +180,6 @@ function publicKey(key: ApiKeySummary, now: number): JsonObject {
   }
 }
 
-/** Counts toward the per-environment cap. Retiring keys have their own cap, checked on rotation. */
-function isActive(key: ApiKeySummary, now: number): boolean {
-  const state = keyState(key, now)
-  return state === 'active' || state === 'suspended'
-}
-
 function daysParam(url: URL): number {
   const raw = url.searchParams.get('days')
   const days = raw === null ? 30 : Number(raw)
@@ -402,6 +396,10 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     if ((await ports.team.members(org.id)).length >= PORTAL_LIMITS.membersPerOrganisation) {
       throw new PortalError(409, 'limit_reached', `An organisation can have ${PORTAL_LIMITS.membersPerOrganisation} people.`)
     }
+    // Each invitation sends an email to an address the organisation chose, so they are rationed.
+    if ((await ports.audit.countSince(org.id, 'member.invited', new Date(now - 86_400_000).toISOString())) >= PORTAL_LIMITS.invitationsPerDay) {
+      throw new PortalError(429, 'limit_reached', `An organisation can invite ${PORTAL_LIMITS.invitationsPerDay} people a day. Try again tomorrow.`)
+    }
     // One organisation per address, and the message does not say which one they are in.
     if (await ports.team.membership(invitee)) throw new PortalError(409, 'already_member', 'That address already belongs to an organisation.', { field: 'email' })
     await ports.team.invite({ email: invitee, orgId: org.id, role: asRole, status: 'invited', invitedBy: email, createdAt: nowIso })
@@ -448,14 +446,14 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     if (!leaving) need(member.role === 'admin' ? 'owner' : 'admin')
     if (member.role === 'owner') throw new PortalError(409, 'owner_required', 'Transfer ownership to someone else first.')
     if (method === 'DELETE') {
-      await ports.team.remove(target)
+      await ports.team.remove(org.id, target)
       await audit(leaving ? 'member.left' : 'member.removed', target)
       return json({ removed: target })
     }
     need('owner')
     const input = await body(request)
     if (input.role !== 'admin' && input.role !== 'member') throw new PortalError(422, 'invalid_field', 'Choose admin or member.', { field: 'role' })
-    await ports.team.setRole(target, input.role)
+    await ports.team.setRole(org.id, target, input.role)
     await audit('member.role_changed', target, input.role)
     return json({ email: target, role: input.role })
   }
@@ -469,7 +467,7 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     const requestId = url.searchParams.get('request_id')?.trim()
     const entries = requestId
       ? [await ports.requests.find(org.id, requestId)].filter((entry) => entry !== null)
-      : await ports.requests.recent(org.id, { failedOnly: url.searchParams.get('failed') === '1', keyId: url.searchParams.get('key') ?? undefined, limit: 200 })
+      : await ports.requests.recent(org.id, { failedOnly: true, keyId: url.searchParams.get('key') ?? undefined, limit: 200 })
     return json({ requests: entries.map((entry) => ({ id: entry.id, key_id: entry.keyId, at: new Date(entry.at).toISOString(), path: entry.path, status: entry.status, code: entry.code, ms: entry.ms })), retention_days: PORTAL_LIMITS.requestLogDays })
   }
 
@@ -493,20 +491,13 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     return json(await organisationBundle(ports, org), 201)
   }
 
-  const issue = async (environment: Environment, name: string, allowedOrigins: string[], allowedDatasets: string[] = []): Promise<{ id: string; secret: string }> => {
+  /** A fresh key and the row to store for it. The secret leaves this function only in the response that reveals it. */
+  const mint = async (environment: Environment, name: string, allowedOrigins: string[], allowedDatasets: string[]) => {
     const key = generateKey(environment.kind)
-    await registry.addKey({
-      id: key.keyId,
-      orgId: org.id,
-      environmentId: environment.id,
-      name,
-      secretHash: await hashKey(key.full),
-      hint: key.hint,
-      createdAt: nowIso,
-      allowedOrigins,
-    })
-    if (allowedDatasets.length) await registry.setKeyDatasets(key.keyId, allowedDatasets)
-    return { id: key.keyId, secret: key.full }
+    return {
+      secret: key.full,
+      row: { id: key.keyId, orgId: org.id, environmentId: environment.id, name, secretHash: await hashKey(key.full), hint: key.hint, createdAt: nowIso, allowedOrigins, allowedDatasets },
+    }
   }
 
   const mayHoldKeys = async (): Promise<void> => {
@@ -524,16 +515,16 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
     const name = text(input.name, 'name', 'Key name', 1, 60)
     const environment = (await registry.environmentsOf(org.id)).find((env) => env.id === input.environment_id)
     if (!environment) throw new PortalError(422, 'invalid_field', 'Choose one of your environments.', { field: 'environment_id' })
-    const usable = (await registry.keysOf(org.id)).filter((key) => key.environmentId === environment.id && isActive(key, now))
-    if (usable.length >= PORTAL_LIMITS.activeKeysPerEnvironment) {
-      throw new PortalError(409, 'limit_reached', `An environment can hold ${PORTAL_LIMITS.activeKeysPerEnvironment} working keys. Revoke one first.`)
-    }
-    const issued = await issue(
+    const minted = await mint(
       environment,
       name,
       input.allowed_origins === undefined ? [] : parseOrigins(input.allowed_origins),
       input.allowed_datasets === undefined ? [] : parseDatasets(input.allowed_datasets),
     )
+    if (!(await registry.addKey(minted.row, PORTAL_LIMITS.activeKeysPerEnvironment))) {
+      throw new PortalError(409, 'limit_reached', `An environment can hold ${PORTAL_LIMITS.activeKeysPerEnvironment} working keys. Revoke one first.`)
+    }
+    const issued = { id: minted.row.id, secret: minted.secret }
     await audit('key.created', name, `${environment.name} · ${clientIdOf(environment.kind, issued.id)}`)
     const created = await registry.keyById(issued.id)
     // The only response that ever carries the secret.
@@ -579,10 +570,11 @@ async function route(request: Request, identity: Identity | null, ports: PortalP
       }
       const environment = (await registry.environmentsOf(org.id)).find((env) => env.id === key.environmentId)
       if (!environment) throw new PortalError(409, 'not_active', 'This key has no environment.')
-      const issued = await issue(environment, key.name, key.allowedOrigins, key.allowedDatasets)
-      await audit('key.rotated', key.name, `${clientIdOf(key.kind, key.id)} → ${clientIdOf(key.kind, issued.id)}`)
+      const minted = await mint(environment, key.name, key.allowedOrigins, key.allowedDatasets)
       const expiresAt = new Date(now + PORTAL_LIMITS.rotationGraceHours * 3_600_000).toISOString()
-      await registry.retireKey(key.id, expiresAt, issued.id)
+      if (!(await registry.rotateKey(key.id, minted.row, expiresAt))) throw new PortalError(409, 'not_active', 'Only an active key can be rotated.')
+      const issued = { id: minted.row.id, secret: minted.secret }
+      await audit('key.rotated', key.name, `${clientIdOf(key.kind, key.id)} → ${clientIdOf(key.kind, issued.id)}`)
       ports.keyChanged(key.id)
       return json({ key: publicKey((await registry.keyById(issued.id))!, now), secret: issued.secret, retiring: publicKey((await registry.keyById(key.id))!, now) }, 201)
     }

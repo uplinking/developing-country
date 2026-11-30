@@ -233,14 +233,34 @@ export function makeRegistry(db: D1Database): Registry {
         .first<KeyRow>()
       return row ? keySummary(row) : null
     },
-    async addKey(key: NewKeyRow) {
-      await db
+    async addKey(key: NewKeyRow, maxActive: number) {
+      // The cap is part of the insert, so two requests at once cannot both slip under it.
+      const result = await db
         .prepare(
-          `INSERT INTO "dev_api_key" ("id", "org_id", "environment_id", "name", "secret_hash", "hint", "status", "created_at", "allowed_origins")
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', ?7, ?8)`,
+          `INSERT INTO "dev_api_key" ("id", "org_id", "environment_id", "name", "secret_hash", "hint", "status", "created_at", "allowed_origins", "allowed_datasets")
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'active', ?7, ?8, ?9
+           WHERE (SELECT COUNT(*) FROM "dev_api_key" WHERE "environment_id" = ?3 AND "status" != 'revoked' AND "expires_at" IS NULL) < ?10`,
         )
-        .bind(key.id, key.orgId, key.environmentId, key.name, key.secretHash, key.hint, key.createdAt, JSON.stringify(key.allowedOrigins))
+        .bind(key.id, key.orgId, key.environmentId, key.name, key.secretHash, key.hint, key.createdAt, JSON.stringify(key.allowedOrigins), JSON.stringify(key.allowedDatasets ?? []), maxActive)
         .run()
+      return (result.meta?.changes ?? 0) > 0
+    },
+    async rotateKey(oldKeyId, key, expiresAt) {
+      // One transaction: the replacement exists only if the old key was still
+      // active and unrotated, so rotating twice at once yields one replacement.
+      const results = await db.batch([
+        db
+          .prepare(
+            `INSERT INTO "dev_api_key" ("id", "org_id", "environment_id", "name", "secret_hash", "hint", "status", "created_at", "allowed_origins", "allowed_datasets")
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'active', ?7, ?8, ?9
+             WHERE EXISTS (SELECT 1 FROM "dev_api_key" WHERE "id" = ?10 AND "status" = 'active' AND "expires_at" IS NULL)`,
+          )
+          .bind(key.id, key.orgId, key.environmentId, key.name, key.secretHash, key.hint, key.createdAt, JSON.stringify(key.allowedOrigins), JSON.stringify(key.allowedDatasets ?? []), oldKeyId),
+        db
+          .prepare(`UPDATE "dev_api_key" SET "expires_at" = ?2, "replaced_by" = ?3 WHERE "id" = ?1 AND "status" = 'active' AND "expires_at" IS NULL AND EXISTS (SELECT 1 FROM "dev_api_key" WHERE "id" = ?3)`)
+          .bind(oldKeyId, expiresAt, key.id),
+      ])
+      return (results[0]?.meta?.changes ?? 0) > 0
     },
     async renameKey(keyId, name) {
       await db.prepare(`UPDATE "dev_api_key" SET "name" = ?2 WHERE "id" = ?1`).bind(keyId, name).run()
@@ -253,12 +273,6 @@ export function makeRegistry(db: D1Database): Registry {
     },
     async setMonthlyQuota(orgId, quota) {
       await db.prepare(`UPDATE "dev_organisation" SET "monthly_quota" = ?2 WHERE "id" = ?1`).bind(orgId, quota).run()
-    },
-    async retireKey(keyId, expiresAt, replacedBy) {
-      await db
-        .prepare(`UPDATE "dev_api_key" SET "expires_at" = ?2, "replaced_by" = ?3 WHERE "id" = ?1 AND "status" != 'revoked'`)
-        .bind(keyId, expiresAt, replacedBy)
-        .run()
     },
     async revokeKey(keyId, at) {
       await db.prepare(`UPDATE "dev_api_key" SET "status" = 'revoked', "revoked_at" = ?2 WHERE "id" = ?1`).bind(keyId, at).run()
@@ -301,31 +315,37 @@ export function utcDay(at: number): string {
   return new Date(at).toISOString().slice(0, 10)
 }
 
-const UNLOGGED_CODES = new Set(['rate_limited', 'quota_exceeded', 'revoked_api_key', 'expired_api_key', 'suspended'])
+/** Calls turned away for being over a limit. They can arrive without bound, so they are counted by sampling. */
+const OVER_LIMIT_CODES = new Set(['rate_limited', 'quota_exceeded'])
+const OVER_LIMIT_SAMPLE = 20
 
 /**
- * The daily counter both usage views read, and the request log behind the
- * console's Logs page. One batch per keyed call, after the response is sent.
- * About one write in fifty also drops that organisation's log rows older than
- * the retention period, so the log never needs a scheduled clean-up.
+ * What a keyed call writes to D1, after the response is sent:
+ * - the daily counter both usage views read: one upsert. A call refused for
+ *   being over a limit is counted one time in twenty, as twenty, so a client
+ *   hammering a spent limit cannot turn each refusal into a database write;
+ * - the request log, for failed calls only. A developer looks a call up when it
+ *   went wrong, and logging every success would triple the writes per call for
+ *   rows nobody reads.
+ * About one write in fifty also drops log rows past the retention period, for
+ * every organisation, so the log needs no scheduled clean-up.
  */
-export function makeUsageCounter(db: D1Database, chance: () => number = Math.random): CallRecorder {
+export function makeUsageCounter(db: D1Database, chance: () => number = Math.random, sample: () => number = Math.random): CallRecorder {
   return {
     async record(call: ApiCall) {
       if (!call.keyId) return
+      const overLimit = OVER_LIMIT_CODES.has(call.code)
+      if (overLimit && sample() >= 1 / OVER_LIMIT_SAMPLE) return
       const statements = [
         db
           .prepare(
             `INSERT INTO "dev_usage_daily" ("key_id", "day", "endpoint", "dataset", "status", "org_id", "environment_id", "calls")
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)
-             ON CONFLICT ("key_id", "day", "endpoint", "dataset", "status") DO UPDATE SET "calls" = "calls" + 1`,
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT ("key_id", "day", "endpoint", "dataset", "status") DO UPDATE SET "calls" = "calls" + ?8`,
           )
-          .bind(call.keyId, utcDay(call.at), call.endpoint, call.dataset, call.status, call.orgId, call.environmentId),
+          .bind(call.keyId, utcDay(call.at), call.endpoint, call.dataset, call.status, call.orgId, call.environmentId, overLimit ? OVER_LIMIT_SAMPLE : 1),
       ]
-      // Calls turned away at the door are counted above (one row per status)
-      // but not logged one by one: a looping revoked or rate-limited key must
-      // not be able to grow the log without limit.
-      if (!UNLOGGED_CODES.has(call.code)) {
+      if (call.status >= 400 && !UNLOGGED_CODES.has(call.code)) {
         statements.push(
           db
             .prepare(`INSERT OR IGNORE INTO "dev_request_log" ("id", "org_id", "key_id", "at", "path", "status", "code", "ms") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`)
@@ -333,12 +353,15 @@ export function makeUsageCounter(db: D1Database, chance: () => number = Math.ran
         )
       }
       if (chance() < 0.02) {
-        statements.push(db.prepare(`DELETE FROM "dev_request_log" WHERE "org_id" = ?1 AND "at" < ?2`).bind(call.orgId, call.at - PORTAL_LIMITS.requestLogDays * 86_400_000))
+        statements.push(db.prepare(`DELETE FROM "dev_request_log" WHERE "at" < ?1`).bind(call.at - PORTAL_LIMITS.requestLogDays * 86_400_000))
       }
       await db.batch(statements)
     },
   }
 }
+
+/** Failed calls not logged one by one: they are refusals at the door, and can be repeated without bound. */
+const UNLOGGED_CODES = new Set(['rate_limited', 'quota_exceeded', 'revoked_api_key', 'expired_api_key', 'suspended'])
 
 // Column names are fixed here, never taken from a request.
 const DIMENSION_COLUMN: Record<UsageDimension, string> = {

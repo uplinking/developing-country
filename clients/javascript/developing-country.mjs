@@ -47,11 +47,13 @@ export class DevelopingCountry {
    */
   async request(path, query = {}, { accept = 'application/json' } = {}) {
     const url = new URL(/^https?:/.test(path) ? path : `${this.baseUrl}${path}`)
+    // The key is only ever sent to the API it was made for, whatever link is followed.
+    if (url.origin !== new URL(this.baseUrl).origin) throw new Error(`DevelopingCountry: refusing to send the API key to ${url.origin}`)
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(key, Array.isArray(value) ? value.join(',') : String(value))
     }
     for (let attempt = 0; ; attempt++) {
-      const response = await this.fetch(url.toString(), { headers: { Authorization: `Bearer ${this.apiKey}`, Accept: accept } })
+      const response = await this.fetch(url.toString(), { headers: { Authorization: `Bearer ${this.apiKey}`, Accept: accept }, redirect: 'error' })
       if (response.ok) return response
       const problem = await response.json().catch(() => ({ status: response.status, code: 'unknown', detail: response.statusText }))
       // A per-minute limit clears quickly; a spent monthly quota does not, so only the first is retried.

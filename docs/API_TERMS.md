@@ -48,7 +48,7 @@ We may suspend a key or an organisation that breaks these terms or puts the serv
 
 ## 9. What we record
 
-We keep your organisation’s details and members’ email addresses, a count of calls per key, endpoint and dataset, and a log of recent requests (the address called, the result and the time) for seven days so you can debug. We do not store the internet address a call came from.
+We keep your organisation’s details and members’ email addresses, a count of calls per key, endpoint and dataset, and a log of failed requests (the address called, the result and the time) for seven days so you can debug. We do not store the internet address a call came from.
 
 ## 10. Contact
 
