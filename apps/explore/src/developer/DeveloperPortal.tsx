@@ -134,7 +134,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
       </header>
       <main className="dev-auth__card">
         <h1>{signup ? 'Create your developer account' : 'Sign in'}</h1>
-        <p className="dev-sub">{signup ? 'Free API access to Sri Lanka’s public data.' : 'Welcome back.'}</p>
+        <p className="dev-sub">{signup ? 'Free API access to public data.' : 'Welcome back.'}</p>
         <form className="dev-form" onSubmit={submit}>
           {signup && (
             <>

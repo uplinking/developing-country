@@ -380,7 +380,7 @@ export function openApiDocument(origin: string): JsonObject {
     info: {
       title: 'developing-country.org data API',
       version: API_VERSION,
-      summary: 'Official Sri Lankan statistics as JSON and CSV.',
+      summary: 'Official public statistics as JSON and CSV.',
       description: [
         'Read every Indicator Table on developing-country.org, with its source, vintage and licence.',
         '',
