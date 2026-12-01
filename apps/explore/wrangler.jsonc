@@ -64,7 +64,8 @@
     // the owner view. Unset means nobody can open it.
   },
   // Per-key limits for /v1. The numbers must match src/worker/developer/limits.ts.
-  // Counters are approximate and kept per Cloudflare location.
+  // These counters are approximate and lag well behind a burst, so the Worker
+  // asks its own exact per-instance counter first (developer/adapters.ts).
   "ratelimits": [
     { "name": "API_RATE_LIVE", "namespace_id": "2601", "simple": { "limit": 600, "period": 60 } },
     { "name": "API_RATE_DEV", "namespace_id": "2602", "simple": { "limit": 120, "period": 60 } },

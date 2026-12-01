@@ -12,9 +12,8 @@ export interface RateLimitBinding {
 }
 
 /**
- * Fixed-window counter held in memory. Used in tests and in local development
- * when the bindings are absent. It is exact within one isolate only, so it is
- * never the production limiter.
+ * Fixed-window counter held in memory. It is exact within one isolate, which is
+ * where one caller's burst lands, so production asks it before the binding.
  */
 export function makeMemoryLimiter(now: () => number, limits: Record<EnvironmentKind, { limit: number; windowSeconds: number }> = RATE_LIMITS): CallLimiter {
   const windows = new Map<string, { window: number; count: number }>()
@@ -32,9 +31,21 @@ export function makeMemoryLimiter(now: () => number, limits: Record<EnvironmentK
   }
 }
 
-export function makeBindingLimiter(bindings: Partial<Record<EnvironmentKind | 'anonymous', RateLimitBinding>>, fallback: CallLimiter): CallLimiter {
+/**
+ * The production limiter: the in-memory counter first, then the binding.
+ *
+ * Measured on the live API on 2 December 2026, the binding alone let about 990
+ * calls through on a 120-a-minute key before its first refusal: its counts are
+ * approximate and catch up in the background. The counter refuses the call that
+ * passes the limit within this isolate; the binding still adds what it knows
+ * about the other isolates in the same Cloudflare location.
+ */
+export function makeBindingLimiter(bindings: Partial<Record<EnvironmentKind | 'anonymous', RateLimitBinding>>, local: CallLimiter): CallLimiter {
   // A limiter fault must not take the API down with it: on error, let the call through.
-  const ask = async (binding: RateLimitBinding, key: string, limit: number, windowSeconds: number): Promise<Admission> => {
+  const ask = async (binding: RateLimitBinding | undefined, key: string, counted: Admission): Promise<Admission> => {
+    if (!binding) return counted
+    const { limit, windowSeconds } = counted
+    if (!counted.allowed) return { allowed: false, limit, windowSeconds }
     try {
       const { success } = await binding.limit({ key })
       return { allowed: success, limit, windowSeconds }
@@ -44,15 +55,8 @@ export function makeBindingLimiter(bindings: Partial<Record<EnvironmentKind | 'a
     }
   }
   return {
-    async admit(keyId, kind) {
-      const binding = bindings[kind]
-      if (!binding) return fallback.admit(keyId, kind)
-      return ask(binding, keyId, RATE_LIMITS[kind].limit, RATE_LIMITS[kind].windowSeconds)
-    },
-    async admitAnonymous(address) {
-      if (!bindings.anonymous) return fallback.admitAnonymous(address)
-      return ask(bindings.anonymous, address, ANONYMOUS_LIMIT.limit, ANONYMOUS_LIMIT.windowSeconds)
-    },
+    admit: async (keyId, kind) => ask(bindings[kind], keyId, await local.admit(keyId, kind)),
+    admitAnonymous: async (address) => ask(bindings.anonymous, address, await local.admitAnonymous(address)),
   }
 }
 
