@@ -7,6 +7,8 @@
 
 import { datasetPublisher, datasetReuseTerms, type DatasetReuseTerms, type IndicatorField } from '@developing-country/datasets'
 import type { JsonObject, JsonValue } from '@developing-country/domain/json'
+import versionManifest from '../../../../../scripts/dataset-versions.json' with { type: 'json' }
+import type { AssetFc } from '../assets'
 import { catalogEntries, type CatalogEntry } from '../ontology'
 import type { QueryTableResult } from '../queryData'
 import { citation, toCsv } from '../tableExport'
@@ -24,6 +26,13 @@ export const DATASETS_MAX_LIMIT = 500
 /** Reads one Indicator Table with URL filters applied (legacy parameter names). */
 export interface TableData {
   read(datasetId: string, params: URLSearchParams): Promise<{ entry: CatalogEntry; result: QueryTableResult }>
+  /** Grouped totals: the bounded aggregate the MCP `query_data` tool uses. */
+  aggregate(args: JsonObject): Promise<QueryTableResult>
+}
+
+/** Reads one GeoJSON file of a spatial dataset. */
+export interface SpatialData {
+  collection(path: string): Promise<AssetFc | null>
 }
 
 export interface HandlerContext {
@@ -33,6 +42,9 @@ export interface HandlerContext {
   params: Record<string, string>
   accept: string
   tables: TableData
+  spatial: SpatialData
+  /** Dataset ids this caller may not read (withheld, or outside the key's list). They are left out of lists. */
+  hidden: ReadonlySet<string>
 }
 
 export interface CoreResponse {
@@ -54,11 +66,34 @@ interface Distribution {
   geometry: string
 }
 
-interface CatalogueDataset {
+export interface SpatialLayer {
+  id: string
+  title: string
+  path: string
+  geometry: string
+}
+
+export interface CatalogueDataset {
   id: string
   kind: DatasetKind
   entry: CatalogEntry
   distributions: Distribution[]
+  /** GeoJSON files the features endpoint can query; PMTiles-only datasets have none. */
+  layers: SpatialLayer[]
+}
+
+interface ManifestVersion {
+  datasetId: string
+  checksum: string
+  refreshedAt: string
+}
+
+const VERSIONS = new Map((versionManifest.versions as ManifestVersion[]).map((version) => [version.datasetId, version]))
+
+/** The Dataset Version of a static dataset: its content checksum and the day its evidence was last refreshed. */
+export function staticVersion(datasetId: string): { version: string; refreshedAt: string } | null {
+  const found = VERSIONS.get(datasetId)
+  return found ? { version: found.checksum, refreshedAt: found.refreshedAt } : null
 }
 
 function distributionOf(entry: CatalogEntry): Distribution | null {
@@ -81,7 +116,7 @@ export function catalogue(): Map<string, CatalogueDataset> {
   const entries = catalogEntries()
   for (const entry of entries) {
     if (entry.storage.kind !== 'table') continue
-    for (const id of entry.dataset_ids) out.set(id, { id, kind: 'table', entry, distributions: [] })
+    for (const id of entry.dataset_ids) out.set(id, { id, kind: 'table', entry, distributions: [], layers: [] })
   }
   for (const entry of entries) {
     const distribution = distributionOf(entry)
@@ -89,15 +124,19 @@ export function catalogue(): Map<string, CatalogueDataset> {
     for (const id of entry.dataset_ids) {
       const existing = out.get(id)
       if (existing?.kind === 'table') continue
-      if (existing) existing.distributions.push(distribution)
-      else out.set(id, { id, kind: 'spatial', entry, distributions: [distribution] })
+      const dataset = existing ?? { id, kind: 'spatial' as const, entry, distributions: [], layers: [] }
+      dataset.distributions.push(distribution)
+      if (entry.storage.kind === 'geojson' && !dataset.layers.some((layer) => layer.path === (entry.storage as { path: string }).path)) {
+        dataset.layers.push({ id: entry.entity_id, title: entry.title, path: entry.storage.path, geometry: entry.geometry })
+      }
+      if (!existing) out.set(id, dataset)
     }
   }
   catalogueMemo = new Map([...out].sort(([a], [b]) => a.localeCompare(b)))
   return catalogueMemo
 }
 
-function publisherOf(dataset: CatalogueDataset): JsonObject {
+export function publisherOf(dataset: CatalogueDataset): JsonObject {
   try {
     const publisher = datasetPublisher(dataset.id)
     return { id: publisher.id, name: publisher.name, type: publisher.type.id }
@@ -106,7 +145,7 @@ function publisherOf(dataset: CatalogueDataset): JsonObject {
   }
 }
 
-function licenceOf(datasetId: string): DatasetReuseTerms | null {
+export function licenceOf(datasetId: string): DatasetReuseTerms | null {
   try {
     return datasetReuseTerms(datasetId)
   } catch {
@@ -119,12 +158,13 @@ function datasetLinks(origin: string, dataset: CatalogueDataset): JsonObject {
   const self = `${origin}/v1/datasets/${id}`
   return {
     self,
-    ...(dataset.kind === 'table' ? { rows: `${self}/rows`, csv: `${self}/rows.csv` } : {}),
+    ...(dataset.kind === 'table' ? { rows: `${self}/rows`, csv: `${self}/rows.csv`, aggregate: `${self}/aggregate` } : {}),
+    ...(dataset.layers.length ? { features: `${self}/features` } : {}),
     web: `${SITE_ORIGIN}/data/${id}`,
   }
 }
 
-function summary(origin: string, dataset: CatalogueDataset): JsonObject {
+export function summary(origin: string, dataset: CatalogueDataset): JsonObject {
   const { entry } = dataset
   return {
     id: dataset.id,
@@ -134,13 +174,14 @@ function summary(origin: string, dataset: CatalogueDataset): JsonObject {
     publisher: publisherOf(dataset),
     licence: licenceOf(dataset.id) as JsonValue,
     vintage: entry.vintage,
-    refreshed_at: entry.refreshed_at ?? null,
+    refreshed_at: staticVersion(dataset.id)?.refreshedAt ?? entry.refreshed_at ?? null,
+    version: staticVersion(dataset.id)?.version ?? null,
     freshness: entry.freshness.status,
     links: datasetLinks(origin, dataset),
   }
 }
 
-function integerParam(params: URLSearchParams, name: string, fallback: number, min: number, max: number): number {
+export function integerParam(params: URLSearchParams, name: string, fallback: number, min: number, max: number): number {
   const raw = params.get(name)
   if (raw === null || raw === '') return fallback
   const value = Number(raw)
@@ -150,7 +191,7 @@ function integerParam(params: URLSearchParams, name: string, fallback: number, m
   return value
 }
 
-function listParam(params: URLSearchParams, name: string): string[] | null {
+export function listParam(params: URLSearchParams, name: string): string[] | null {
   const raw = params.get(name)
   if (raw === null) return null
   const values = raw.split(',').map((part) => part.trim()).filter(Boolean)
@@ -158,7 +199,7 @@ function listParam(params: URLSearchParams, name: string): string[] | null {
   return values
 }
 
-function pageLinks(url: URL, page: { limit: number; offset: number; total: number }): JsonObject {
+export function pageLinks(url: URL, page: { limit: number; offset: number; total: number }): JsonObject {
   const at = (offset: number) => {
     const next = new URL(url)
     next.searchParams.set('limit', String(page.limit))
@@ -174,19 +215,19 @@ function pageLinks(url: URL, page: { limit: number; offset: number; total: numbe
 }
 
 /** RFC 8288 Link header for the pagination and provenance links that exist. */
-function linkHeader(links: Array<[string | null | undefined, string]>): string {
+export function linkHeader(links: Array<[string | null | undefined, string]>): string {
   return links.filter(([href]) => href).map(([href, rel]) => `<${href}>; rel="${rel}"`).join(', ')
 }
 
-function json(body: JsonObject, extra: Partial<CoreResponse> = {}): CoreResponse {
+export function json(body: JsonObject, extra: Partial<CoreResponse> = {}): CoreResponse {
   return { body: JSON.stringify(body), contentType: 'application/json; charset=utf-8', ...extra }
 }
 
-const DATASET_LIST_PARAMS = new Set(['q', 'kind', 'publisher', 'licence_status', 'sort', 'fields', 'limit', 'offset'])
+const DATASET_LIST_PARAMS = new Set(['q', 'kind', 'publisher', 'licence_status', 'updated_since', 'sort', 'fields', 'limit', 'offset'])
 const DATASET_SORTS = new Set(['id', 'title', 'refreshed_at'])
-const SUMMARY_FIELDS = ['id', 'kind', 'title', 'description', 'publisher', 'licence', 'vintage', 'refreshed_at', 'freshness', 'links']
+const SUMMARY_FIELDS = ['id', 'kind', 'title', 'description', 'publisher', 'licence', 'vintage', 'refreshed_at', 'version', 'freshness', 'links']
 
-function rejectUnknown(params: URLSearchParams, allowed: Set<string>): void {
+export function rejectUnknown(params: URLSearchParams, allowed: Set<string>): void {
   for (const key of params.keys()) {
     if (!allowed.has(key)) {
       throw new Problem('unknown_parameter', `\`${key}\` is not a parameter of this endpoint.`, { parameter: key, valid_parameters: [...allowed] })
@@ -217,7 +258,12 @@ export async function listDatasets(ctx: HandlerContext): Promise<CoreResponse> {
   const needle = params.get('q')?.trim().toLowerCase()
   const publisher = params.get('publisher')
   const licenceStatus = params.get('licence_status')
-  let rows = [...catalogue().values()].map((dataset) => summary(ctx.origin, dataset))
+  const since = params.get('updated_since')
+  if (since && !/^\d{4}-\d{2}(-\d{2})?$/.test(since)) {
+    throw new Problem('invalid_parameter', '`updated_since` must be a date, YYYY-MM-DD.', { parameter: 'updated_since' })
+  }
+  let rows = [...catalogue().values()].filter((dataset) => !ctx.hidden.has(dataset.id)).map((dataset) => summary(ctx.origin, dataset))
+  if (since) rows = rows.filter((row) => String(row.refreshed_at ?? '') >= since)
   if (kind) rows = rows.filter((row) => row.kind === kind)
   if (publisher) rows = rows.filter((row) => (row.publisher as JsonObject).id === publisher)
   if (licenceStatus) rows = rows.filter((row) => (row.licence as JsonObject | null)?.status === licenceStatus)
@@ -241,13 +287,13 @@ export async function listDatasets(ctx: HandlerContext): Promise<CoreResponse> {
   )
 }
 
-function datasetOr404(id: string): CatalogueDataset {
+export function datasetOr404(id: string): CatalogueDataset {
   const dataset = catalogue().get(id)
   if (!dataset) throw new Problem('unknown_dataset', `No dataset has the id \`${id}\`. List them at /v1/datasets.`, { dataset_id: id })
   return dataset
 }
 
-function fieldSchema(fields: readonly IndicatorField[]): JsonObject[] {
+export function fieldSchema(fields: readonly IndicatorField[]): JsonObject[] {
   return fields.map((field) => ({ id: field.id, label: field.label, role: field.role, type: field.type, unit: field.unit ?? null }))
 }
 
@@ -279,7 +325,10 @@ export async function getDataset(ctx: HandlerContext): Promise<CoreResponse> {
   }
   if (dataset.kind === 'spatial') {
     return json(
-      { data: { ...base, distributions: dataset.distributions as unknown as JsonValue, sources: sourcesOf(dataset.entry) }, links: { self: links.self!, collection: `${ctx.origin}/v1/datasets` } },
+      {
+        data: { ...base, distributions: dataset.distributions as unknown as JsonValue, layers: dataset.layers.map((layer) => ({ id: layer.id, title: layer.title, geometry: layer.geometry })), sources: sourcesOf(dataset.entry) },
+        links: { self: links.self!, collection: `${ctx.origin}/v1/datasets`, ...(links.features ? { features: links.features } : {}) },
+      },
       { headers, dataset: dataset.id },
     )
   }
@@ -301,11 +350,11 @@ export async function getDataset(ctx: HandlerContext): Promise<CoreResponse> {
         row_count: table?.total_count ?? null,
         fields: table ? fieldSchema(table.field_schema) : null,
         requires: table ? null : 'A `report_date` window of at most 31 days, for example ?report_date.gte=2026-11-01&report_date.lte=2026-11-14',
-        version: version?.versionId ?? null,
+        version: version?.versionId ?? staticVersion(dataset.id)?.version ?? null,
         citation: citation({ title: dataset.entry.title, publisher, datasetId: dataset.id, versionId: version?.versionId, accessed: new Date().toISOString().slice(0, 10) }),
         sources: sourcesOf(dataset.entry),
       },
-      links: { self: links.self!, collection: `${ctx.origin}/v1/datasets`, rows: links.rows!, csv: links.csv! },
+      links: { self: links.self!, collection: `${ctx.origin}/v1/datasets`, rows: links.rows!, csv: links.csv!, aggregate: links.aggregate! },
     },
     { headers, dataset: dataset.id },
   )
@@ -357,7 +406,7 @@ async function rows(ctx: HandlerContext, forced: RowFormat | null): Promise<Core
   const page = result.rows.slice(offset, offset + limit)
   const self = `${ctx.origin}/v1/datasets/${encodeURIComponent(dataset.id)}`
   const licence = licenceOf(dataset.id)
-  const version = result.dataset_versions?.[0]?.versionId ?? null
+  const version = result.dataset_versions?.[0]?.versionId ?? staticVersion(dataset.id)?.version ?? null
   const links = pageLinks(ctx.url, { limit, offset, total })
   const headers: Record<string, string> = {
     Link: linkHeader([

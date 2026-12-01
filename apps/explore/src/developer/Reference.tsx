@@ -5,6 +5,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { withBase } from '../base'
 import { AgentGuide } from './AgentGuide'
+import { TryIt } from './TryIt'
 
 interface Schema {
   $ref?: string
@@ -106,6 +107,11 @@ function example(base: string, path: string, operation: Operation): string {
 export function Reference() {
   const [document_, setDocument] = useState<OpenApi | null>(null)
   const [error, setError] = useState(false)
+  const [changelog, setChangelog] = useState<Array<{ date: string; kind: string; summary: string }>>([])
+
+  useEffect(() => {
+    fetch(withBase('/v1/changelog')).then((response) => response.json()).then((json: { data: typeof changelog }) => setChangelog(json.data), () => setChangelog([]))
+  }, [])
 
   useEffect(() => {
     fetch(withBase('/v1/openapi.json')).then((response) => response.json()).then((json: OpenApi) => setDocument(json), () => setError(true))
@@ -129,7 +135,9 @@ export function Reference() {
         <p className="dev-kicker">On this page</p>
         <a href="#overview">Overview</a>
         {Object.entries(document_.paths).map(([path, item]) => <a key={path} href={`#${item.get.operationId}`}>{item.get.summary}</a>)}
+        <a href="#try">Try a call</a>
         <a href="#errors">Errors</a>
+        <a href="#changelog">Changelog</a>
         <a href="#schemas">Response shapes</a>
         <a href={withBase('/v1/openapi.json')}>OpenAPI 3.1 document</a>
         <a href={withBase('/v1/llms.txt')}>Markdown for AI agents</a>
@@ -177,6 +185,17 @@ export function Reference() {
           )
         })}
 
+        <TryIt
+          examples={[
+            { label: 'List datasets', path: '/v1/datasets?limit=3' },
+            { label: 'Describe one', path: '/v1/datasets/ccpi-monthly' },
+            { label: 'Rows', path: '/v1/datasets/ccpi-monthly/rows?limit=3&sort=-period' },
+            { label: 'Totals', path: '/v1/datasets/ccpi-monthly/aggregate?count=true&mean=headline_index' },
+            { label: 'Map features', path: '/v1/datasets/metro/features?near=79.85,6.93&limit=3&geometry=false' },
+            { label: 'What changed', path: '/v1/changes?limit=3' },
+          ]}
+        />
+
         <section id="errors">
           <h2>Errors</h2>
           <p>Every error is an <a href="https://www.rfc-editor.org/rfc/rfc9457.html" rel="noreferrer noopener">RFC 9457</a> problem document (<code>application/problem+json</code>). Decide what to do from <code>code</code>, which never changes; <code>detail</code> is written for a person. Quote <code>request_id</code> if you write to us.</p>
@@ -191,6 +210,14 @@ export function Reference() {
 }`}</code></pre>
           <ul className="dev-codes">
             {problemCodes.map((code) => <li key={code} id={`problem-${code}`}><code>{code}</code></li>)}
+          </ul>
+        </section>
+
+        <section id="changelog">
+          <h2>Changelog</h2>
+          <p>Every change a client could notice. A breaking change gets a new version path; a route is marked deprecated, with <code>Deprecation</code> and <code>Sunset</code> headers, at least six months before it is removed. To follow refreshed data rather than API changes, use <code>/v1/changes</code> or the feed at <a href={withBase('/v1/changes.atom')}><code>/v1/changes.atom</code></a>.</p>
+          <ul className="dev-changelog">
+            {changelog.map((entry) => <li key={entry.date + entry.summary}><time>{entry.date}</time> <span className="dev-badge">{entry.kind}</span> {inline(entry.summary)}</li>)}
           </ul>
         </section>
 

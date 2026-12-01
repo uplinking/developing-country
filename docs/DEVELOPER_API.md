@@ -22,6 +22,12 @@ The MCP server ([MCP.md](MCP.md)) and the keyless table export
 | `GET /v1/datasets/{id}` | one dataset: fields, sources, vintage, licence, citation; spatial datasets list their files under `distributions` |
 | `GET /v1/datasets/{id}/rows` | rows as JSON (`Accept: text/csv` or `?format=csv` for CSV) |
 | `GET /v1/datasets/{id}/rows.csv` | rows as CSV |
+| `GET /v1/datasets/{id}/aggregate` | grouped counts, sums, means, minimums and maximums |
+| `GET /v1/datasets/{id}/features` | GeoJSON features of a spatial dataset, by box, distance or property |
+| `GET /v1/changes` | datasets refreshed since a day, each with a `version` |
+| `GET /v1/changes.atom` | the same as an Atom feed; no key |
+| `GET /v1/changelog` | changes to the API itself; no key |
+| `GET /v1/health` | database and dataset checks, for an outside monitor; no key |
 | `GET /v1/openapi.json` | the OpenAPI 3.1 document; no key |
 | `GET /v1/llms.txt` | the whole API as one Markdown page for AI agents; no key |
 | `GET /v1/docs` | redirects to the rendered reference; no key |
@@ -86,12 +92,15 @@ Usage, Quick start, API reference). It uses the same account as the explorer
 and the MCP server (Better Auth), so someone already signed in only has to add
 their organisation.
 
-1. Register: company name, website (required; must be a public `http(s)`
-   address whose host exists in DNS), contact email, password.
-2. Confirm the email. Keys cannot be created before that.
+1. Sign up: company or organisation, website (required; must be a public
+   `http(s)` address whose host exists in DNS), then Google, GitHub or email
+   and password.
+2. Confirm the email. Nothing is created for an address until it is confirmed;
+   the organisation is registered straight after.
 3. Two environments exist from the start, Development and Production. Up to
    six per organisation, ten active keys per environment (plus up to ten
-   still retiring after a rotation).
+   still retiring after a rotation). An organisation can send 20 invitations
+   a day.
 4. Create, rename, restrict to websites, rotate and revoke keys.
 5. Usage: calls per day, and by key, environment, endpoint and dataset.
 
@@ -171,3 +180,102 @@ public and generated from the same route table and catalogue as the API
 (`apps/explore/src/worker/v1/agentGuide.ts`), so it stays true. The console's
 Quick start and API reference pages have a **Copy for your AI agent** button
 that puts this page on the clipboard.
+
+## Teams, roles and the audit trail
+
+An organisation has people (`dev_member`), each with a role:
+
+| Role | May |
+| --- | --- |
+| Owner | everything, including the organisation's details and handing over ownership |
+| Admin | create, rotate and revoke keys; add and remove people; accept the terms |
+| Member | see keys, usage and logs; change nothing |
+
+An admin adds a member by email; only the owner adds or makes admins. The
+invited address accepts or declines once it has signed in with a confirmed
+email, and can instead register its own organisation, which declines the
+invitation. An address belongs to one organisation. The owner can hand
+ownership to an active member and then leave.
+
+An account with an unconfirmed email holds nothing: it cannot register an
+organisation, join one, or see who invited it.
+
+**Activity** in the console lists every change to keys, people and settings
+with who made it (`dev_audit`). The owner view shows the same trail for any
+organisation, including changes made from the owner view itself.
+
+Password reset: the sign-in card has "Forgot password?", which emails a
+one-hour link (Better Auth `sendResetPassword`, same sender as verification).
+
+## Terms and dataset access
+
+The API terms are in [API_TERMS.md](API_TERMS.md) and on the console's Terms
+page, from one source (`apps/explore/src/shared/apiTerms.ts`). Acceptance is
+recorded per organisation with who and when, and is required before keys can
+be created. Raising `TERMS_VERSION` asks every organisation to accept again
+before it creates more keys; existing keys keep working.
+
+Dataset access, from the owner view:
+
+- **Withhold a dataset** from one organisation or from everyone, with a reason.
+  Calls for it answer `403 dataset_withheld` with that reason, and it leaves
+  that caller's catalogue. Use this for a publisher's takedown request or a
+  licence that rules out an organisation's use.
+- **Limit a key to named datasets** (the developer does this on the key). Other
+  datasets answer `403 dataset_not_on_key`.
+
+Both take effect within a minute (the key cache).
+
+## Quotas, the keyless limit and the bot check
+
+- **Monthly quota** per organisation: 1,000,000 calls a calendar month (UTC)
+  by default, changeable per organisation in the owner view. Over it:
+  `429 quota_exceeded`. `X-Quota-Limit` and `X-Quota-Used` are on every keyed
+  response. The count is read with the key's grant, so it can trail by up to a
+  minute. Only answered calls count: refused, rate-limited and failed calls do
+  not, so a leaked or revoked key cannot spend the organisation's month.
+- **Warning emails** to the organisation's contact at 80% and 100%, once each
+  per month (`dev_quota_notice`).
+- **Calls without a valid key** are limited to 60 a minute per caller address
+  (`API_RATE_ANON`). The address is used for the count only and is not stored.
+- **Bot check** on organisation registration: Cloudflare Turnstile, off until
+  `TURNSTILE_SITE_KEY` (a var) and `TURNSTILE_SECRET_KEY` (a secret) are set.
+
+## Request log
+
+Failed keyed calls are kept for seven days: time, path and query, status,
+problem code, duration and request id (`dev_request_log`). The console's
+Errors page filters by key and finds one call by the `X-Request-Id` a
+developer quotes. Keys are never written to it. Successful calls are counted
+(Usage) but not listed: logging each one would triple the database writes per
+call. Calls turned away at the door (revoked, expired, suspended,
+rate-limited, over quota) are counted but not logged; those over a limit are
+counted by a one-in-twenty sample. Rows past seven days are hidden at once and
+deleted as new ones are written, so nothing needs scheduling.
+
+### What a call costs
+
+One D1 upsert per answered call (the daily counter), plus two more rows when a
+call fails (the log and its indexes). At 100 million calls a month that is
+about $50 of D1 writes; logging every call would have been about $450.
+Analytics Engine carries the per-call detail (`scripts/api-usage.sql`).
+
+## Change policy
+
+- Anything a client could notice goes in `CHANGELOG` in
+  `apps/explore/src/worker/v1/extras.ts` (served at `/v1/changelog`, shown in
+  the reference).
+- A breaking change gets a new version path. A route on its way out is marked
+  `deprecated` in the route table at least six months ahead; every response
+  from it then carries `Deprecation` and `Sunset` headers, and the OpenAPI
+  document marks it deprecated.
+- Data changes are separate: every dataset has a `version` (its content
+  checksum) that changes exactly when the data does. `/v1/changes?since=` and
+  the Atom feed list refreshed datasets. There are no webhooks; a client polls.
+- `/v1/health` is the address for an outside uptime monitor. No status page or
+  history is built here.
+
+## Clients
+
+One-file JavaScript and Python clients are in [`clients/`](../clients/). They
+are not published to npm or PyPI.

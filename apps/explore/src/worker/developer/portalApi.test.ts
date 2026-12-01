@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { cachedKeyDirectory, makeWebsiteCheck, normaliseWebsite } from './adapters'
 import { hashKey, keyFromRequest, generateKey, parseKey } from './keys'
-import { PORTAL_LIMITS, RATE_LIMITS } from './limits'
+import { ANONYMOUS_LIMIT, PORTAL_LIMITS, RATE_LIMITS } from './limits'
 import type { KeyGrant } from './ports'
 import { bearer, makeKit, register, unverified, verified, PORTAL } from '../testing/developerKit'
 import { readFileSync } from 'node:fs'
@@ -92,14 +92,15 @@ describe('registration', () => {
 })
 
 describe('key lifecycle', () => {
-  test('an unverified account can register but cannot create keys', async () => {
+  test('an unconfirmed account holds nothing: it cannot register an organisation', async () => {
     const kit = makeKit()
     const me = unverified('new@example.org')
-    const bundle = (await (await kit.portalCall(me, 'POST', '/organisation', { name: 'New Co', website: 'https://new.example.org' })).json()) as Json
-    const refused = await kit.portalCall(me, 'POST', '/keys', { environment_id: bundle.environments[0].id, name: 'First' })
+    const refused = await kit.portalCall(me, 'POST', '/organisation', { name: 'New Co', website: 'https://new.example.org' })
     expect(refused.status).toBe(403)
     expect(((await refused.json()) as Json).code).toBe('email_not_verified')
-    expect(((await (await kit.portalCall(me, 'GET', '/me')).json()) as Json).email_verified).toBe(false)
+    const seen = (await (await kit.portalCall(me, 'GET', '/me')).json()) as Json
+    expect(seen).toMatchObject({ email_verified: false, organisation: null })
+    expect((await kit.portalCall(verified('new@example.org'), 'POST', '/organisation', { name: 'New Co', website: 'https://new.example.org' })).status).toBe(201)
   })
 
   test('a key is revealed once, stored only as a hash, and works at once', async () => {
@@ -333,6 +334,7 @@ describe('adapters', () => {
     const binding = (name: string) => new RegExp(`"name": "${name}", "namespace_id": "\\d+", "simple": \\{ "limit": (\\d+), "period": (\\d+) \\}`).exec(config)
     expect(binding('API_RATE_LIVE')?.slice(1).map(Number)).toEqual([RATE_LIMITS.production.limit, RATE_LIMITS.production.windowSeconds])
     expect(binding('API_RATE_DEV')?.slice(1).map(Number)).toEqual([RATE_LIMITS.development.limit, RATE_LIMITS.development.windowSeconds])
+    expect(binding('API_RATE_ANON')?.slice(1).map(Number)).toEqual([ANONYMOUS_LIMIT.limit, ANONYMOUS_LIMIT.windowSeconds])
     expect(config).toContain(`"${new URL(PORTAL).hostname.replace('explore.', 'api.')}"`)
   })
 })

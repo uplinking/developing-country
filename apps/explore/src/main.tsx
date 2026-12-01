@@ -27,7 +27,7 @@ async function boot() {
     createRoot(root).render(<StrictMode><BrandPlayground /></StrictMode>)
     return
   }
-  const developerMatch = new RegExp(`^${escapedBase}/developers(?:/(usage|quickstart|reference|owner))?/?$`).exec(window.location.pathname)
+  const developerMatch = new RegExp(`^${escapedBase}/developers(?:/(usage|logs|team|activity|terms|quickstart|reference|owner|reset))?/?$`).exec(window.location.pathname)
   if (developerMatch) {
     document.body.classList.add('document-scroll')
     const { default: DeveloperPortal, pageOf } = await import('./developer/DeveloperPortal.tsx')

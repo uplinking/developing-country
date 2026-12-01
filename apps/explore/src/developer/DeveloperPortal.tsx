@@ -6,18 +6,23 @@
 // forms here post to the same Better Auth routes as src/auth/AuthPanel.tsx.
 
 import { Wordmark } from '@developing-country/ui/Wordmark'
-import { useCallback, useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { authClient, fetchConfiguredProviders, signIn, signOut, signUp } from '../auth/client'
 import { appUrl, withBase } from '../base'
 import { AgentGuide } from './AgentGuide'
 import { PortalError, portal, type Me } from './api'
 import { KeysPanel } from './Keys'
+import { LogsPanel } from './Logs'
 import { OwnerView } from './Owner'
 import { Reference } from './Reference'
+import { ActivityPanel, TeamPanel } from './Team'
+import { TermsPanel } from './Terms'
 import { UsagePanel } from './Usage'
 import './developer.css'
 
-export type Page = 'keys' | 'usage' | 'quickstart' | 'reference' | 'owner'
+export type Page = 'keys' | 'usage' | 'logs' | 'team' | 'activity' | 'terms' | 'quickstart' | 'reference' | 'owner' | 'reset'
+
+const PAGES = ['usage', 'logs', 'team', 'activity', 'terms', 'quickstart', 'reference', 'owner', 'reset'] as const
 
 const PENDING_KEY = 'dc-developer-pending-organisation'
 
@@ -32,7 +37,7 @@ export function portalPath(page: Page): string {
 /** The page a /developers address names; unknown ones fall back to Keys. */
 export function pageOf(pathname: string): Page {
   const tail = /\/developers(?:\/([a-z]+))?\/?$/.exec(pathname)?.[1]
-  return tail === 'usage' || tail === 'quickstart' || tail === 'reference' || tail === 'owner' ? tail : 'keys'
+  return (PAGES as readonly string[]).includes(tail ?? '') ? (tail as Page) : 'keys'
 }
 
 function messageOf(error: unknown): string {
@@ -71,6 +76,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [providers, setProviders] = useState<string[]>([])
 
   useEffect(() => {
@@ -88,7 +94,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
     try {
       if (mode === 'signup') {
         // Held until the account exists; Onboarding sends it and clears it.
-        sessionStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
+        localStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
         const res = await signUp.email({ email, password, name: name.trim() || email.split('@')[0]! })
         if (res.error) throw new Error(res.error.message || 'Could not create the account.')
       } else {
@@ -111,7 +117,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
       if (name.trim().length < 2) return setError('Enter your company or organisation.')
       const problem = websiteProblem(website)
       if (problem) return setError(problem)
-      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
+      localStorage.setItem(PENDING_KEY, JSON.stringify({ name: name.trim(), website: website.trim() }))
     }
     setBusy(true)
     try {
@@ -121,6 +127,21 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
       window.location.assign(res.data.url)
     } catch (caught) {
       setError(messageOf(caught))
+      setBusy(false)
+    }
+  }
+
+  const forgot = async () => {
+    setError(null)
+    if (!email) return setError('Enter your email address first, then choose “Forgot password?”.')
+    setBusy(true)
+    try {
+      await authClient.requestPasswordReset({ email, redirectTo: appUrl('/developers/reset') })
+      // The same message whether or not the address has an account.
+      setNotice(`If ${email} has an account, we have sent it a link to choose a new password.`)
+    } catch {
+      setError('We could not send the email just now. Try again in a few minutes.')
+    } finally {
       setBusy(false)
     }
   }
@@ -155,11 +176,13 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
           <Field label="Email"><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" /></Field>
           <Field label="Password"><input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={signup ? 'new-password' : 'current-password'} /></Field>
           {error && <p className="dev-error" role="alert">{error}</p>}
+          {notice && <p className="dev-note" role="status">{notice}</p>}
           <button type="submit" className="dev-button dev-button--wide" disabled={busy}>{busy ? 'One moment…' : signup ? 'Create account' : 'Sign in'}</button>
+          {!signup && <button type="button" className="dev-textlink" onClick={() => void forgot()}>Forgot password?</button>}
         </form>
         <p className="dev-auth__switch">
           {signup ? 'Already registered?' : 'New here?'}{' '}
-          <button type="button" onClick={() => { setMode(signup ? 'signin' : 'signup'); setError(null) }}>{signup ? 'Sign in' : 'Create an account'}</button>
+          <button type="button" onClick={() => { setMode(signup ? 'signin' : 'signup'); setError(null); setNotice(null) }}>{signup ? 'Sign in' : 'Create an account'}</button>
         </p>
       </main>
     </div>
@@ -170,7 +193,7 @@ function Entry({ onDone, go }: { onDone: () => void; go: (page: Page) => (event:
 function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
   const pending = (() => {
     try {
-      return JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null') as { name: string; website: string } | null
+      return JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as { name: string; website: string } | null
     } catch {
       return null
     }
@@ -180,12 +203,29 @@ function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const register = useCallback(async (orgName: string, orgWebsite: string) => {
+  const [ownInstead, setOwnInstead] = useState(false)
+  const botRef = useRef<HTMLDivElement>(null)
+  const [botToken, setBotToken] = useState<string | undefined>(undefined)
+
+  // The "I am human" check, only when the server has a Turnstile widget configured.
+  useEffect(() => {
+    if (!me.bot_site_key || !botRef.current) return
+    const mount = botRef.current
+    const render = () => (window as unknown as { turnstile?: { render: (el: HTMLElement, options: object) => void } }).turnstile?.render(mount, { sitekey: me.bot_site_key, callback: (token: string) => setBotToken(token) })
+    if ((window as unknown as { turnstile?: object }).turnstile) return void render()
+    const script = document.createElement('script')
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+    script.async = true
+    script.onload = render
+    document.head.append(script)
+  }, [me.bot_site_key])
+
+  const register = useCallback(async (orgName: string, orgWebsite: string, token?: string) => {
     setBusy(true)
     setError(null)
     try {
-      await portal.register(orgName, orgWebsite)
-      sessionStorage.removeItem(PENDING_KEY)
+      await portal.register(orgName, orgWebsite, token)
+      localStorage.removeItem(PENDING_KEY)
       onDone()
     } catch (caught) {
       if (caught instanceof PortalError && caught.code === 'already_registered') return onDone()
@@ -196,20 +236,65 @@ function Onboarding({ me, onDone }: { me: Me; onDone: () => void }) {
 
   // Straight from the sign-up form: register without asking twice.
   useEffect(() => {
-    if (pending?.name && pending.website) void register(pending.name, pending.website)
+    if (pending?.name && pending.website && me.email_verified && !me.bot_site_key && !me.invitation) void register(pending.name, pending.website)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Nothing is created for an address until it is confirmed.
+  if (!me.email_verified) {
+    return (
+      <div className="dev-auth">
+        <main className="dev-auth__card">
+          <h1>Confirm your email</h1>
+          <p className="dev-sub">One step before your organisation is set up.</p>
+          <VerifyBanner me={me} />
+        </main>
+      </div>
+    )
+  }
+
+  if (me.invitation && !ownInstead) {
+    const answer = async (accept: boolean) => {
+      setBusy(true)
+      setError(null)
+      try {
+        if (accept) {
+          await portal.acceptInvitation()
+          onDone()
+        } else {
+          await portal.declineInvitation()
+          setOwnInstead(true)
+          setBusy(false)
+        }
+      } catch (caught) {
+        setError(messageOf(caught))
+        setBusy(false)
+      }
+    }
+    return (
+      <div className="dev-auth">
+        <main className="dev-auth__card">
+          <h1>Join {me.invitation.organisation}?</h1>
+          <p className="dev-sub">You have been added to {me.invitation.organisation} as {me.invitation.role === 'admin' ? 'an admin' : 'a member'}.</p>
+          {error && <p className="dev-error" role="alert">{error}</p>}
+          <button type="button" className="dev-button dev-button--wide" disabled={busy} onClick={() => void answer(true)}>Join {me.invitation.organisation}</button>
+          <button type="button" className="dev-button dev-button--quiet dev-button--wide" disabled={busy} onClick={() => void answer(false)}>No, set up my own organisation</button>
+        </main>
+      </div>
+    )
+  }
 
   return (
     <div className="dev-auth">
       <main className="dev-auth__card">
         <h1>Who is building?</h1>
         <p className="dev-sub">Signed in as {me.email}. Tell us the organisation the keys are for.</p>
-        <form className="dev-form" onSubmit={(event) => { event.preventDefault(); const problem = websiteProblem(website); if (problem) setError(problem); else void register(name, website) }}>
+        <form className="dev-form" onSubmit={(event) => { event.preventDefault(); const problem = websiteProblem(website); if (problem) setError(problem); else void register(name, website, botToken) }}>
           <Field label="Company/Organisation"><input type="text" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} autoComplete="organization" /></Field>
           <Field label="Website"><input type="text" required inputMode="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.org" autoComplete="url" /></Field>
+          {me.bot_site_key && <div ref={botRef} />}
           {error && <p className="dev-error" role="alert">{error}</p>}
-          <button type="submit" className="dev-button dev-button--wide" disabled={busy}>{busy ? 'One moment…' : 'Continue'}</button>
+          <button type="submit" className="dev-button dev-button--wide" disabled={busy || Boolean(me.bot_site_key && !botToken)}>{busy ? 'One moment…' : 'Continue'}</button>
         </form>
       </main>
     </div>
@@ -239,14 +324,14 @@ function VerifyBanner({ me }: { me: Me }) {
   if (!me.mail_configured) {
     return (
       <div className="dev-banner" role="status">
-        <strong>Your email is not confirmed yet.</strong> We cannot send confirmation email at the moment, so keys are not available yet. Write to <a href="mailto:team@developing-country.org">team@developing-country.org</a> and we will confirm you by hand.
+        <strong>Your email is not confirmed yet.</strong> We cannot send confirmation email at the moment, so accounts cannot be set up yet. Write to <a href="mailto:team@developing-country.org">team@developing-country.org</a> and we will confirm you by hand.
       </div>
     )
   }
   return (
     <div className="dev-banner" role="status">
       <div>
-        <strong>Confirm your email to create keys.</strong>{' '}
+        <strong>Confirm your email to continue.</strong>{' '}
         {state === 'failed' ? 'We could not send the email. Try again in a few minutes.' : <>We sent a link to {me.email}. Open it, then come back to this page.</>}
       </div>
       <button type="button" className="dev-button dev-button--quiet" disabled={state === 'sending'} onClick={() => void send()}>
@@ -290,10 +375,52 @@ const { data, meta, links } = await res.json()
   )
 }
 
-const NAV: Array<{ page: Page; label: string; title: string }> = [
+/** Reached from the link in a password-reset email (?token=…). */
+function ResetPassword() {
+  const token = new URLSearchParams(window.location.search).get('token')
+  const [password, setPassword] = useState('')
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
+  const [error, setError] = useState<string | null>(token ? null : 'This link is not valid or has expired. Ask for a new one from the sign-in page.')
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!token) return
+    setState('busy')
+    setError(null)
+    const res = await authClient.resetPassword({ newPassword: password, token }).catch(() => ({ error: { message: '' } }))
+    if (res.error) {
+      setError(res.error.message || 'This link is not valid or has expired. Ask for a new one from the sign-in page.')
+      setState('idle')
+    } else setState('done')
+  }
+  return (
+    <div className="dev-auth">
+      <main className="dev-auth__card">
+        <h1>Choose a new password</h1>
+        {state === 'done' ? (
+          <>
+            <p className="dev-sub">Your password is changed. You have been signed out everywhere else.</p>
+            <a className="dev-button dev-button--wide" href={portalPath('keys')}>Sign in</a>
+          </>
+        ) : (
+          <form className="dev-form" onSubmit={submit}>
+            <Field label="New password"><input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" disabled={!token} /></Field>
+            {error && <p className="dev-error" role="alert">{error}</p>}
+            <button type="submit" className="dev-button dev-button--wide" disabled={state === 'busy' || !token}>{state === 'busy' ? 'Saving…' : 'Save password'}</button>
+          </form>
+        )}
+      </main>
+    </div>
+  )
+}
+
+const NAV: Array<{ page: Page; label: string; title: string; group?: string }> = [
   { page: 'keys', label: 'API keys', title: 'API keys' },
   { page: 'usage', label: 'Usage', title: 'Usage' },
-  { page: 'quickstart', label: 'Quick start', title: 'Quick start' },
+  { page: 'logs', label: 'Errors', title: 'Failed calls' },
+  { page: 'team', label: 'Team', title: 'Team', group: 'Organisation' },
+  { page: 'activity', label: 'Activity', title: 'Activity' },
+  { page: 'terms', label: 'Terms', title: 'API terms' },
+  { page: 'quickstart', label: 'Quick start', title: 'Quick start', group: 'Build' },
   { page: 'reference', label: 'API reference', title: 'API reference' },
 ]
 
@@ -323,7 +450,7 @@ export default function DeveloperPortal({ initialPage }: { initialPage: Page }) 
     return () => window.removeEventListener('popstate', onPop)
   }, [])
   useEffect(() => {
-    document.title = `${page === 'owner' ? 'Organisations' : NAV.find((item) => item.page === page)!.title} — Developing Country`
+    document.title = `${page === 'owner' ? 'Organisations' : NAV.find((item) => item.page === page)?.title ?? 'Developers'} — Developing Country`
   }, [page])
 
   // In-page navigation: the links are real addresses, but a plain click swaps the view without a reload.
@@ -335,17 +462,22 @@ export default function DeveloperPortal({ initialPage }: { initialPage: Page }) 
     window.scrollTo(0, 0)
   }
 
+  if (page === 'reset') return <div className="dev-page"><ResetPassword /></div>
   if (failed) return <div className="dev-page dev-auth"><p className="dev-error" role="alert">{failed}</p></div>
   if (!signedOut && !me) return <div className="dev-page" aria-busy="true" />
   // Signed out, the reference is still public; everything else is the sign-up card.
   if (signedOut && page !== 'reference') return <div className="dev-page"><Entry onDone={() => void load()} go={go} /></div>
   if (me && !me.organisation && page !== 'reference') return <div className="dev-page"><Onboarding me={me} onDone={() => void load()} /></div>
 
-  const items = [...NAV.filter((item) => me?.organisation || item.page === 'reference'), ...(me?.is_owner ? [{ page: 'owner' as Page, label: 'Organisations', title: 'Organisations' }] : [])]
+  const items = [...NAV.filter((item) => me?.organisation || item.page === 'reference'), ...(me?.is_owner ? [{ page: 'owner' as Page, label: 'Organisations', title: 'Organisations', group: 'Owner' }] : [])]
   let body: ReactNode
   if (page === 'reference') body = <Reference />
   else if (page === 'owner') body = me?.is_owner ? <OwnerView /> : <p className="dev-empty">Not found.</p>
   else if (page === 'usage') body = <UsagePanel me={me!} />
+  else if (page === 'logs') body = <LogsPanel me={me!} />
+  else if (page === 'team') body = <TeamPanel me={me!} />
+  else if (page === 'activity') body = <ActivityPanel />
+  else if (page === 'terms') body = <TermsPanel me={me!} refresh={load} />
   else if (page === 'quickstart') body = <QuickStart me={me!} />
   else body = <KeysPanel me={me!} refresh={load} />
 
@@ -355,7 +487,10 @@ export default function DeveloperPortal({ initialPage }: { initialPage: Page }) 
         <a href={siteUrl()} className="dev-brand" aria-label="Developing Country home"><Wordmark /><span>Developers</span></a>
         <nav aria-label="Developer console">
           {items.map((item) => (
-            <a key={item.page} href={portalPath(item.page)} onClick={go(item.page)} className={page === item.page ? 'on' : ''} aria-current={page === item.page ? 'page' : undefined}>{item.label}</a>
+            <Fragment key={item.page}>
+              {item.group && me?.organisation && <span className="dev-side__group">{item.group}</span>}
+              <a href={portalPath(item.page)} onClick={go(item.page)} className={page === item.page ? 'on' : ''} aria-current={page === item.page ? 'page' : undefined}>{item.label}</a>
+            </Fragment>
           ))}
         </nav>
         <div className="dev-side__foot">
@@ -373,11 +508,17 @@ export default function DeveloperPortal({ initialPage }: { initialPage: Page }) 
       <main className="dev-main">
         {page !== 'reference' && page !== 'owner' && (
           <header className="dev-title">
-            <h1>{NAV.find((item) => item.page === page)!.title}</h1>
+            <h1>{NAV.find((item) => item.page === page)?.title}</h1>
             {me?.organisation?.status === 'suspended' && <span className="dev-badge dev-badge--bad">Suspended</span>}
           </header>
         )}
         {me && me.organisation && !me.email_verified && page === 'keys' && <VerifyBanner me={me} />}
+        {me && me.organisation && me.email_verified && !me.terms.accepted && page === 'keys' && (
+          <div className="dev-banner" role="status">
+            <div><strong>Accept the API terms to create keys.</strong> They are short: what you may do with the data, and what we record.</div>
+            <a className="dev-button" href={portalPath('terms')} onClick={go('terms')}>Read the terms</a>
+          </div>
+        )}
         {body}
       </main>
     </div>
