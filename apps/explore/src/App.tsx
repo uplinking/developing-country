@@ -12,7 +12,7 @@ import CoverageSheet from './ui/CoverageSheet'
 import AccountControl from './auth/AccountControl'
 import AuthModal from './auth/AuthModal'
 import PlaceSearch, { type PlaceHit } from './ui/PlaceSearch'
-import McpConnect from './ui/McpConnect'
+import McpConnect, { connectRequest } from './ui/McpConnect'
 import { useSession } from './auth/client'
 import { useMapEngine } from './useMapEngine'
 import { datasetEmbedConfig } from './datasetEmbed'
@@ -141,7 +141,7 @@ export default function App() {
           <PlaceSearch onPick={onPlacePick} />
             <div className="nb-actions">
               <McpConnect
-                initialOpen={new URLSearchParams(window.location.search).get('connect') === '1'}
+                {...connectRequest(new URLSearchParams(window.location.search).get('connect'))}
                 live={agentLive}
                 onCoverage={() => {
                   setCoverageOpen(true)

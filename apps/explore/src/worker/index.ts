@@ -6,6 +6,8 @@
 //                     plus OpenAI's domain challenge (openaiChallenge.ts)
 //   /tiles/*  → legacy R2 PMTiles range-proxy; production browsers use the
 //               direct tiles.developing-country.org R2 custom domain
+//   /v1/*     → keyed public data API (v1/gateway.ts); also the whole of the
+//               api. host. /api/developer/* is the developer portal's API.
 //   /api/*    → REST API (api.ts → service.ts)
 //   /mcp      → MCP server (mcp.ts → same service.ts)
 //   /*        → SPA assets (ASSETS binding, dist/)
@@ -28,6 +30,7 @@
 // Auth (Better Auth session cookie / MCP OAuth token, or dev header) is applied
 // inside api.ts / mcp.ts. See docs/AUTH_SETUP.md and docs/MCP.md.
 
+import { serveTables } from './tableExport'
 import { serveScheduledData } from './scheduledData'
 import type { Env } from './types'
 import { serveTile } from './tiles'
@@ -40,6 +43,7 @@ import { MapSession } from './session'
 import { normalizeEmail } from './identity'
 import { authenticate } from './auth'
 import { OPENAI_APPS_CHALLENGE_PATH, openaiAppsChallenge } from './openaiChallenge'
+import { apiHostResponse, serveDeveloperApi, serveV1 } from './developer/compose'
 
 export { MapSession }
 
@@ -47,6 +51,12 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
     const prefix = basePrefix(env)
+
+    // (0) The API host (api.developing-country.org) serves the keyed data API
+    // and nothing else. It is decided on the host name alone, before any
+    // OAuth, sign-in or asset routing can answer there.
+    const apiOnly = apiHostResponse(request, env, ctx)
+    if (apiOnly) return apiOnly
 
     // (1) OAuth: discovery documents (which can arrive unprefixed at the zone
     // root), the authorize and token endpoints, and the Better Auth 1.6 paths
@@ -115,7 +125,10 @@ export default {
     if (path.startsWith('/tiles/')) return serveTile(req, env)
     if (path === '/mcp' || path === '/mcp/') return handleMcp(req, env, ctx)
     if (path === '/api/session/ws' || path === '/api/session/ws/') return handleSessionWs(req, env)
+    if (path === '/v1' || path.startsWith('/v1/')) return serveV1(req, env, ctx)
+    if (path.startsWith('/api/developer/')) return serveDeveloperApi(req, env)
     if (path.startsWith('/api/datasets/')) return serveScheduledData(req, env, path)
+    if (path === '/api/tables' || path.startsWith('/api/tables/')) return serveTables(req, env, path, { ctx })
     if (path.startsWith('/api/')) return handleApi(req, env, ctx)
 
     const cors =
