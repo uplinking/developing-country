@@ -5,7 +5,7 @@ import { freshnessOf } from '@developing-country/domain/freshness'
 const expectedDue = registry.sources.filter(source => {
   const state = freshnessOf(source, registry.freshness_policy, '2027-01-01')
   return state.scheduled && ['due', 'overdue'].includes(state.status)
-}).map(source => source.id)
+}).map(source => source.id).sort()
 
 const root = new URL('..', import.meta.url).pathname
 
@@ -17,13 +17,15 @@ describe('refresh CLI', () => {
   test('selects only opted-in automated sources that are due', () => {
     const result = refresh('due', '--scheduled', '--ids', '--as-of', '2027-01-01')
     expect(result.exitCode).toBe(0)
-    expect(result.stdout.toString().trim().split('\n')).toEqual(expectedDue)
+    // The CLI orders by staleness, so a refresh that stamps one source reorders the list.
+    // Compare membership, not order.
+    expect(result.stdout.toString().trim().split('\n').sort()).toEqual(expectedDue)
   })
 
   test('keeps machine-readable output free of headings', () => {
     const result = refresh('due', '--scheduled', '--json', '--as-of', '2027-01-01')
     const rows = JSON.parse(result.stdout.toString())
-    expect(rows.map((row: { id: string }) => row.id)).toEqual(expectedDue)
+    expect(rows.map((row: { id: string }) => row.id).sort()).toEqual(expectedDue)
     expect(rows.every((row: { freshness: { scheduled: boolean } }) => row.freshness.scheduled)).toBe(true)
   })
 
