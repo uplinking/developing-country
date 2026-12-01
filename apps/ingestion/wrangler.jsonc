@@ -4,7 +4,9 @@
   "main": "index.ts",
   "compatibility_date": "2026-08-25",
   "workers_dev": false,
+  // The cron only starts IngestSource instances; see scheduled() in index.ts.
   "triggers": { "crons": ["23 */6 * * *"] },
+  "workflows": [{ "name": "developing-country-ingest-source", "binding": "INGEST_SOURCE", "class_name": "IngestSource" }],
   "r2_buckets": [{ "binding": "DATASETS", "bucket_name": "developing-country-data" }],
   "observability": { "enabled": true }
 }
