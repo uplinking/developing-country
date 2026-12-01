@@ -257,6 +257,15 @@ main { min-height: 70vh; }
 .film-chat__area { fill: #d4bdec; opacity: .55; }
 .film-chat__line { fill: none; stroke: var(--report-ink); stroke-width: 4; stroke-linejoin: round; }
 .film-chat__source { margin: 0; font-family: var(--mono); font-size: 16px; letter-spacing: .02em; opacity: .7; }
+.film-api { display: flex; padding: 80px 96px 72px; flex-direction: column; gap: 28px; background: var(--report-paper); font-family: var(--mono); }
+.film-api__request, .film-api__key, .film-api__status { display: flex; width: max-content; max-width: 100%; margin: 0; align-items: center; gap: 16px; letter-spacing: .01em; }
+.film-api__request { padding: 20px 26px; border-radius: 18px; background: var(--report-ink); color: var(--report-paper); font-size: 27px; }
+.film-api__request span { padding: 3px 12px; border-radius: 999px; background: #fbd5c2; color: var(--report-ink); font-weight: 600; }
+.film-api__key { padding: 10px 16px; border: 1px solid var(--report-ink); border-radius: 999px; font-size: 18px; }
+.film-api__key span, .film-api__status span { padding: 3px 10px; border-radius: 999px; background: #b8c4ee; }
+.film-api__response { display: flex; flex-direction: column; gap: 18px; }
+.film-api__status { font-size: 18px; }
+.film-api__rows { margin: 0; padding: 30px 34px; border: 1px solid var(--report-ink); border-radius: 18px; font-family: var(--mono); font-size: 25px; line-height: 1.5; white-space: pre; overflow: hidden; }
 .visually-hidden {
   position: absolute;
   width: 1px;
