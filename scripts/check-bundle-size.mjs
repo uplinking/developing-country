@@ -6,12 +6,14 @@
 //   bun run check:bundle-size -- --target site     # one Worker only
 //   bun run check:bundle-size -- --explore-log a.log --site-log b.log
 //                                                  # also parse Wrangler's own numbers
-//   bun run check:bundle-size -- --max-site 2600   # override a ceiling (KiB gzip)
+//   bun run check:bundle-size -- --max-site 40960  # override a ceiling (KiB, uncompressed)
 //
-// Why this exists: Workers Free rejects scripts above 3 MiB compressed, and the
-// Astro/EmDash site sits close to that ceiling. `wrangler deploy --dry-run`
-// prints "Total Upload: <raw> KiB / gzip: <gz> KiB" but never fails on it, so
-// this script turns the number into a hard CI gate with explicit ceilings.
+// Why this exists: Cloudflare limits a Worker to 64 MiB *uncompressed* on every
+// plan (the old 3 MiB Free / 10 MiB Paid compressed limits were removed on
+// 2026-09-04; gzip is no longer checked). `wrangler deploy --dry-run` prints
+// "Total Upload: <raw> KiB / gzip: <gz> KiB" but never fails on it, so this
+// script turns the uncompressed number into a hard CI gate with explicit
+// ceilings below the platform limit. Gzip is still printed for reference.
 //
 // How the number is measured (mirrors wrangler's printBundleSize): every module
 // that would be uploaded is concatenated (main entry last) and gzipped once with
@@ -39,18 +41,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const KIB = 1024
 const TOP_CHUNKS = 10
 
-/** Explicit ceilings (KiB, gzip). Workers Free hard limit is 3072 KiB. */
+/** Explicit ceilings (KiB, uncompressed). Platform limit is 65536 KiB (64 MiB) on all plans. */
 const TARGETS = {
   explore: {
     label: 'explore.developing-country.org (developing-country-explore)',
-    limitKiB: 1024,
+    limitKiB: 49152,
     dryRunScript: 'dry-run:explore',
     outdir: 'apps/explore/.wrangler/dry-run-explore',
     resolveModules: resolveExploreModules,
   },
   site: {
     label: 'developing-country.org (developing-country-site)',
-    limitKiB: 2700,
+    limitKiB: 49152,
     dryRunScript: 'dry-run:site',
     outdir: 'apps/site/.wrangler/dry-run-site',
     resolveModules: resolveSiteModules,
@@ -199,7 +201,7 @@ function measure(resolved) {
   const all = Buffer.concat(parts.map((p) => p.content))
   const perFile = parts
     .map((p) => ({ file: p.file, raw: p.content.length, gzip: gzipSync(p.content).length }))
-    .sort((a, b) => b.gzip - a.gzip)
+    .sort((a, b) => b.raw - a.raw)
   return { raw: all.length, gzip: gzipSync(all).length, count: files.length, perFile }
 }
 
@@ -245,7 +247,7 @@ for (const name of opts.targets) {
     const m = measure(resolved)
     const limitKiB = opts.limits[name] ?? target.limitKiB
     const limit = limitKiB * KIB
-    const effective = Math.max(m.gzip, reported?.gzip ?? 0)
+    const effective = Math.max(m.raw, reported?.raw ?? 0)
     const pct = (effective / limit) * 100
 
     console.log(`   source      ${resolved.note}`)
@@ -256,18 +258,18 @@ for (const name of opts.targets) {
       console.log(`   wrangler    ${kib(reported.raw)} / gzip: ${kib(reported.gzip)}  (measured drift ${drift >= 0 ? '+' : ''}${drift.toFixed(2)} %)`)
       if (Math.abs(drift) > 2) console.log('   ! measured and wrangler gzip differ by more than 2 % — module discovery may be out of date')
     }
-    console.log(`   limit       ${limitKiB} KiB gzip → ${pct.toFixed(1)} % used, ${kib(limit - effective)} headroom`)
+    console.log(`   limit       ${limitKiB} KiB uncompressed → ${pct.toFixed(1)} % used, ${kib(limit - effective)} headroom`)
     if (m.perFile.length > 1) {
-      console.log(`   top ${Math.min(TOP_CHUNKS, m.perFile.length)} server chunks by gzip:`)
+      console.log(`   top ${Math.min(TOP_CHUNKS, m.perFile.length)} server chunks by size:`)
       for (const f of m.perFile.slice(0, TOP_CHUNKS)) {
-        console.log(`     ${kib(f.gzip).padStart(12)}  (raw ${kib(f.raw).padStart(11)})  ${relative(ROOT, f.file)}`)
+        console.log(`     ${kib(f.raw).padStart(12)}  (gzip ${kib(f.gzip).padStart(11)})  ${relative(ROOT, f.file)}`)
       }
     }
     if (effective > limit) {
       failed = true
-      console.log(`   FAIL  ${kib(effective)} gzip exceeds the ${limitKiB} KiB ceiling by ${kib(effective - limit)}`)
+      console.log(`   FAIL  ${kib(effective)} uncompressed exceeds the ${limitKiB} KiB ceiling by ${kib(effective - limit)}`)
     } else {
-      console.log(`   OK    ${kib(effective)} gzip ≤ ${limitKiB} KiB`)
+      console.log(`   OK    ${kib(effective)} uncompressed ≤ ${limitKiB} KiB`)
     }
   } catch (err) {
     failed = true
@@ -275,5 +277,5 @@ for (const name of opts.targets) {
   }
 }
 
-console.log(failed ? '\ncheck-bundle-size: FAILED' : '\ncheck-bundle-size: all Workers within their compressed ceilings')
+console.log(failed ? '\ncheck-bundle-size: FAILED' : '\ncheck-bundle-size: all Workers within their uncompressed ceilings')
 process.exit(failed ? 1 : 0)
