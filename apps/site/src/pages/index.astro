@@ -12,6 +12,7 @@ import { articleFields, countryFields, pageFields } from '../lib/content'
 import { loadSiteDatasetCatalog } from '../lib/datasetCatalogCloudflare'
 import { datasetMeta, datasetNotes } from '../lib/datasets'
 import { CANONICAL_EXPLORER_ORIGIN, resolveExplorerHref } from '../lib/explorer'
+import ApiFilm from '../components/ApiFilm.astro'
 import { ASSISTANT_LINKS } from '../lib/assistants'
 import { COLOMBO_SHOT, COMPANIES_SHOT, FUNDING_SHOT } from '../lib/films'
 
@@ -75,6 +76,16 @@ const showcase = [
     film: 'connector' as const,
   },
   {
+    title: 'API',
+    summary: 'We offer the same data through a free API, with keys, usage figures and a full reference, so you can build your own apps, dashboards and research on it.',
+    actions: [
+      { href: explore(`${CANONICAL_EXPLORER_ORIGIN}/developers`), label: 'Get an API key' },
+      { href: explore(`${CANONICAL_EXPLORER_ORIGIN}/developers/reference`), label: 'API reference' },
+    ],
+    tone: 'peach' as const,
+    film: 'api' as const,
+  },
+  {
     title: 'Datasets',
     summary: 'We gather the public datasets that show how the country is doing, on urban development, the economy, prices, jobs, public finances and social conditions, so you can keep an eye on what is changing in one place.',
     actions: [{ href: '/data', label: 'Datasets' }],
@@ -92,7 +103,7 @@ const showcase = [
     title: 'Funding dashboard',
     summary: 'We track public projects and the money behind them, from announcement to approval, contract and payment, so you can see who is funding what and how far it has got.',
     actions: [{ href: '/dashboard/funding', label: 'Funding dashboard' }],
-    tone: 'peach' as const,
+    tone: 'sky' as const,
     film: 'funding' as const,
   },
   {
@@ -160,6 +171,7 @@ const showcase = [
               />
             )}
             {film === 'connector' && <ConnectorFilm slot="film" class="showcase-panel__film" />}
+            {film === 'api' && <ApiFilm slot="film" class="showcase-panel__film" />}
           </ShowcasePanel>
         ))}
       </section>

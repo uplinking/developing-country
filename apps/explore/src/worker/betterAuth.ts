@@ -39,6 +39,8 @@ import { mcp } from '@better-auth/mcp'
 import { createCimdFetch, parseAllowedHosts } from './cimdFetch'
 import { isSigningKeyDecryptError, JWT_SIGNING_ALG, reportUndecryptableSigningKey } from './jwksHealth'
 import type { Env } from './types'
+import { portalMailer, resetPasswordMail, verificationMail } from './developer/mail'
+import { discardUnconfirmedAccess } from './accountLinkGuard'
 
 /**
  * Table names for the OAuth provider's models. Two of the provider's tables
@@ -148,6 +150,23 @@ function buildAuth(env: Env) {
       // Closed beta: let people in immediately. Flip to true once an email
       // sender is wired (v4) to require verification.
       requireEmailVerification: false,
+      // Password reset by email. Until a sender is configured this throws
+      // inside Better Auth, which still answers the request the same way, so
+      // the form never reveals whether an address has an account.
+      sendResetPassword: async ({ user, url }) => {
+        await portalMailer(env).send(resetPasswordMail(user.email, url))
+      },
+      revokeSessionsOnPasswordReset: true,
+    },
+    // Verification email is sent only when someone asks for it (the developer
+    // portal does, before it issues API keys). Sign-up and sign-in on the
+    // explorer and MCP are unchanged: no email on sign-up, none required.
+    emailVerification: {
+      sendOnSignUp: false,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        await portalMailer(env).send(verificationMail(user.email, url))
+      },
     },
     socialProviders: buildSocialProviders(env),
     // Cookie OAuth state — Workers-safe. The database strategy writes a
@@ -165,6 +184,19 @@ function buildAuth(env: Env) {
         enabled: true,
         trustedProviders: ['google', 'github'],
         requireLocalEmailVerified: false,
+      },
+    },
+    // Linking above trusts the provider, not the local account. Whatever was
+    // set up while the address was unconfirmed (a password, sessions, MCP
+    // grants) is dropped as the provider is attached, for accounts created on
+    // or after ACCOUNT_LINK_GUARD_FROM. See accountLinkGuard.ts.
+    databaseHooks: {
+      account: {
+        create: {
+          before: async (account) => {
+            await discardUnconfirmedAccess(env.DB, { providerId: account.providerId, userId: account.userId }, { from: env.ACCOUNT_LINK_GUARD_FROM })
+          },
+        },
       },
     },
     advanced: {
@@ -188,6 +220,8 @@ function buildAuth(env: Env) {
         '/sign-in/email': { window: 60, max: 5 },
         '/sign-up/email': { window: 60, max: 5 },
         '/sign-in/social': { window: 60, max: 20 },
+        '/send-verification-email': { window: 300, max: 3 },
+        '/request-password-reset': { window: 300, max: 3 },
       },
     },
     // The jwt plugin's /token route would hand out session JWTs signed with the

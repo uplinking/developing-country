@@ -162,7 +162,7 @@ export function citation(input: { title: string; publisher: string; datasetId: s
   return `${input.publisher}. ${input.title}. Distributed by developing-country.org.${version} ${PUBLIC_SITE_ORIGIN}/data/${input.datasetId} (accessed ${input.accessed}).`
 }
 
-async function fullTable(env: Env, datasetId: string, params: URLSearchParams): Promise<{ entry: CatalogEntry; result: QueryTableResult }> {
+export async function fullTable(env: Env, datasetId: string, params: URLSearchParams): Promise<{ entry: CatalogEntry; result: QueryTableResult }> {
   const entry = tableEntry(datasetId)
   // Field schema first (one row), so URL filters can be typed and checked.
   // Archived (scheduled) tables need their report_date window even here.

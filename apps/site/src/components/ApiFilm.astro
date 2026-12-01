@@ -1,0 +1,51 @@
+---
+import CameraFilm from './CameraFilm.astro'
+import type { FilmKey } from '../lib/cameraFilm'
+
+interface Props {
+  class?: string
+}
+
+const { class: className } = Astro.props
+
+/**
+ * The two latest rows of the ccpi-monthly table (Department of Census and Statistics, 2021=100),
+ * as /v1 returns them for the request shown. The film is a picture of one call, so the rows are
+ * fixed to that moment rather than read live.
+ */
+const ROWS = [
+  { period: '2026-08', headline_year_on_year_pct: 8 },
+  { period: '2026-07', headline_year_on_year_pct: 7.3 },
+] as const
+
+/** Read the request, see the key, follow the rows that come back, then pull back. */
+const API_FILM: readonly FilmKey[] = [
+  { target: { selector: '.film-api__request' }, ax: 0.25, zoom: 2.2, tilt: 40, turn: -16 },
+  { target: { selector: '.film-api__key' }, ax: 0.4, after: 4, zoom: 2.4, tilt: 46, turn: 14 },
+  { target: { selector: '.film-api__rows' }, ax: 0.3, ay: 0.4, after: 4.5, zoom: 2.2, tilt: 46, turn: -20 },
+  { target: { selector: '.film-api' }, ay: 0.5, after: 4.5, zoom: 1.02, tilt: 18, turn: -4, still: true },
+  { target: { selector: '.film-api' }, ay: 0.5, after: 1.6, zoom: 0.98, tilt: 16, turn: -5 },
+]
+---
+
+<CameraFilm
+  class={className}
+  label="A call to the data API: a GET request for the two latest months of the Colombo Consumer Price Index, sent with an API key, and the JSON that comes back: 8.0% in August 2026 and 7.3% in July 2026."
+  keys={API_FILM}
+  sceneWidth={1200}
+  plate="api.developing-country.org"
+>
+  <div class="film-api">
+    <p class="film-api__request"><span>GET</span> /v1/datasets/ccpi-monthly/rows?sort=-period&amp;limit=2</p>
+    <p class="film-api__key"><span>Authorization</span> Bearer dc_live_••••••••••••</p>
+    <div class="film-api__response">
+      <p class="film-api__status"><span>200</span> application/json</p>
+      <pre class="film-api__rows">{`{
+  "data": [
+${ROWS.map((row) => `    { "period": "${row.period}", "headline_year_on_year_pct": ${row.headline_year_on_year_pct} }`).join(',\n')}
+  ],
+  "meta": { "returned": 2, "limit": 2, "offset": 0 }
+}`}</pre>
+    </div>
+  </div>
+</CameraFilm>
