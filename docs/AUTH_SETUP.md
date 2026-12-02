@@ -206,8 +206,7 @@ authenticated `GET /api/auth/get-session` fail.
 
 ## Deployment checks
 
-Before deployment, run `bun run check`, `bun run dry-run:explore`, and
-`bun run check:bundle-size`. After deployment verify `GET /api/health`
+Before deployment, run `bun run check` and `bun run dry-run:explore`. After deployment verify `GET /api/health`
 returns 200 (see "Signing key cannot be decrypted"), discovery, an
 unauthenticated MCP `401` with `WWW-Authenticate`, browser sign-in, consent,
 token exchange, and one authenticated tool call. See `docs/MCP.md`.

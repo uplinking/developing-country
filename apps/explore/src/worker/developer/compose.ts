@@ -29,8 +29,8 @@ import { handleDeveloperApi, parseOwners, type PortalPorts } from './portalApi'
 
 const now = () => Date.now()
 
-// Local-development stand-in for the rate-limit bindings: per isolate, so it
-// keeps its counts across requests the way the binding does.
+// The exact per-isolate counter the production limiter asks before the
+// rate-limit bindings, and the whole limiter where the bindings are absent.
 const localLimiter: CallLimiter = makeMemoryLimiter(now)
 
 export const DEFAULT_API_ORIGIN = 'https://api.developing-country.org'

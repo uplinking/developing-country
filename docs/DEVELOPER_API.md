@@ -75,11 +75,19 @@ page; it does not stop a copied key being used from a script.
 
 ### Limits
 
-600 calls a minute for a production key, 120 for a development key, enforced by
-the Workers Rate Limiting binding. Over the limit: `429 rate_limited` with
-`Retry-After`. Every keyed response carries `RateLimit-Policy` and
-`X-RateLimit-Limit`. The binding counts per Cloudflare location and does not
-report a remaining count, so there is no `X-RateLimit-Remaining` in production.
+600 calls a minute for a production key, 120 for a development key. Over the
+limit: `429 rate_limited` with `Retry-After`. Every keyed response carries
+`RateLimit-Policy` and `X-RateLimit-Limit`.
+
+Two counters enforce it. An exact counter inside each Worker instance refuses
+the call that passes the limit, then the Workers Rate Limiting binding adds
+what it knows about the other instances in the same Cloudflare location. The
+binding alone is too loose: on 2 December 2026 it let about 990 calls through
+on a 120-a-minute key before its first refusal. The limit is still not strict
+worldwide: a caller spread over several instances or locations can exceed it,
+and a window that has just turned over starts again from zero. Neither counter
+reports a combined remaining count, so there is no `X-RateLimit-Remaining` in
+production. The monthly quota is the exact cap.
 
 The numbers live in two places that a test keeps equal:
 `apps/explore/wrangler.jsonc` (`ratelimits`) and

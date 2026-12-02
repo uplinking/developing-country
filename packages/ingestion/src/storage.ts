@@ -28,14 +28,17 @@ export async function readVerified(store: ReadStore, ref: ObjectRef): Promise<un
   if (await digest(body) !== ref.checksum) throw new Error('Ingestion checksum mismatch')
   return JSON.parse(body)
 }
-export async function readLatest(store: ReadStore, sourceId: string): Promise<SourceSnapshot | null> {
-  const pointer = await store.get(latestKey(sourceId))
-  if (!pointer) return null
-  const ref = JSON.parse(new TextDecoder().decode(await pointer.arrayBuffer())) as ObjectRef | null
+/** Reads the manifest a `latest.json` pointer names, refusing a pointer that is not this source's. */
+export async function readPublished(store: ReadStore, sourceId: string, ref: ObjectRef | null): Promise<SourceSnapshot> {
   if (!ref || !/^sha256:[a-f0-9]{64}$/.test(ref.checksum) || ref.key !== `ingestion/v1/${sourceId}/manifests/${ref.checksum.slice(7)}.json`) throw new Error('Invalid ingestion pointer')
   const snapshot = await readVerified(store, ref) as SourceSnapshot
   if (snapshot.schemaVersion !== 1 || snapshot.sourceId !== sourceId || !Array.isArray(snapshot.datasets)) throw new Error('Invalid ingestion manifest')
   return snapshot
+}
+export async function readLatest(store: ReadStore, sourceId: string): Promise<SourceSnapshot | null> {
+  const pointer = await store.get(latestKey(sourceId))
+  if (!pointer) return null
+  return readPublished(store, sourceId, JSON.parse(new TextDecoder().decode(await pointer.arrayBuffer())) as ObjectRef | null)
 }
 /** Stable across JSON key/field order, but never across changes in meaning. */
 export function tableSchema(table: IndicatorTableV1): string {
