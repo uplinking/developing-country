@@ -102,28 +102,15 @@ CMS.
 bun run check
 bun run dry-run:explore
 bun run dry-run:site
-bun run check:bundle-size          # or: bun run check:bundle-size --run
 ```
 
-Both dry runs must remain below the Workers Free compressed-script ceiling.
-Current measured sizes (2026-09-01) are 408.57 KiB for the explorer and
-2,741.88 KiB for the Astro/EmDash site. The site has roughly 330 KiB of
-compressed headroom below the 3 MiB limit and 158 KiB below this repo's
-stricter 2,900 KiB guard; repeat the dry run on every
-EmDash/Astro upgrade.
+Cloudflare limits a Worker to 64 MiB uncompressed on every plan; there has been no
+compressed limit since 2026-09-04. Wrangler enforces it at deploy, so the repo has no
+separate size gate; each dry run prints `Total Upload: <raw> KiB / gzip: <gz> KiB` for
+reference (site ≈ 10.6 MiB, explorer ≈ 4.1 MiB uncompressed on 2026-12-02).
 
-`scripts/check-bundle-size.mjs` turns those numbers into a hard gate with
-explicit ceilings below the platform limit: **site ≤ 2900 KiB gzip, explorer
-≤ 1024 KiB gzip**. It measures the modules Wrangler would upload (the explorer
-bundle in `.wrangler/dry-run-explore/`, the site's `dist/server` modules via
-the redirected `.wrangler/deploy/config.json`) and prints the top server
-chunks so a regression points at a file. Pass `--explore-log` / `--site-log`
-with captured dry-run output to cross-check Wrangler's own figure (the guard
-uses the larger of the two), or `--run` to execute both dry runs first. GitHub
-Actions (`.github/workflows/ci.yml`) runs `bun run check`, both dry runs, and
-this guard on every pull request and push to `main`. After successful main checks, the release step uses the repository `CLOUDFLARE_API_TOKEN` secret to apply migrations, upload the immutable catalogue, deploy Explorer, site and ingestion Workers, and smoke-test production. PR runs cannot deploy. Superseded main commits skip release; a running release is never cancelled by a newer push. Note that Wrangler does not clear the site's
-`--outdir`, so stale hashed chunks accumulate there; the guard deliberately
-reads `apps/site/dist/server` instead.
+GitHub Actions (`.github/workflows/ci.yml`) runs `bun run check` and all three dry runs
+on every pull request and push to `main`. After successful main checks, the release step uses the repository `CLOUDFLARE_API_TOKEN` secret to apply migrations, upload the immutable catalogue, deploy Explorer, site and ingestion Workers, and smoke-test production. PR runs cannot deploy. Superseded main commits skip release; a running release is never cancelled by a newer push.
 
 ## Deploy order
 

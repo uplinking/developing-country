@@ -28,7 +28,6 @@
     "test": "bun test packages scripts/*.test.mjs scripts/*.test.ts && bun run --cwd apps/explore test",
     "check": "bun run --cwd packages/datasets registry:check && bun run typecheck:packages && bun run typecheck:worker && bun run typecheck:ingestion && bun run test && bun run lint:articles && bun run check:ontology && bun run check:dataset-versions && bun run check:dataset-index && bun run build && bun run check:site",
     "check:site": "bun run --cwd apps/site check",
-    "check:bundle-size": "bun scripts/check-bundle-size.mjs",
     "lint": "oxlint",
     "preview": "bun run --cwd apps/explore preview",
     "cf:dev": "bun run --cwd apps/explore cf:dev",
