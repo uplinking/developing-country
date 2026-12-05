@@ -42,11 +42,21 @@ const scene = SCENES[code]
   async function mount(root: HTMLElement) {
     const canvas = root.querySelector('canvas')
     if (!canvas) return
-    const [{ mountIsland }, island] = await Promise.all([import('../lib/lankaIsland/render'), buildIsland()])
+    const [{ mountIsland }, { lookAt, toneFor }, island] = await Promise.all([
+      import('../lib/lankaIsland/render'),
+      import('../lib/lankaIsland/mono'),
+      buildIsland(),
+    ])
+    // The island's look follows the reader's clock: full colour at midday, indigo either side, navy at
+    // night. ?hour=18.5 shows it at another time.
+    const now = new Date()
+    const asked = Number(new URLSearchParams(location.search).get('hour') ?? Number.NaN)
+    const hour = Number.isFinite(asked) ? asked : now.getHours() + now.getMinutes() / 60
     try {
       mountIsland(canvas, root, island, {
         background: PAPER,
         reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        tone: toneFor(lookAt(hour)),
       })
     } catch {
       // No WebGL: the hero keeps its plain paper ground and the title still reads.

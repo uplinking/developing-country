@@ -1,8 +1,9 @@
 import { Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, type Camera, type Material, type WebGLRenderer } from 'three'
+import { fullColour, toneHex, type Tone } from './mono'
 
 /**
- * The orange sunset behind the island, in screen space and in voxel-sized blocks: whitish blue at
- * the top through warm white to orange at the horizon, then the page's paper colour below the
+ * The pale sky behind the island, in screen space and in voxel-sized blocks: a breath of blue at
+ * the top fading to white at the horizon, then the page's paper colour below the
  * island. Faint streaks drift through it and, now and then, one block glints. Distant voxels fog into the same
  * colours, so the far coast melts into the evening haze instead of into a flat colour.
  */
@@ -11,7 +12,7 @@ export interface Sky {
   /** Fog the material's far voxels into the sky colour behind them. */
   hazeInto: (material: Material) => void
   resize: (renderer: WebGLRenderer) => void
-  /** Pin the sunset's warm band to where the island's far ridge meets the sky in this view. */
+  /** Pin the sky's horizon to where the island's far ridge meets it in this view. */
   frame: (camera: Camera) => void
   advance: (time: number) => void
   dispose: () => void
@@ -19,12 +20,12 @@ export interface Sky {
 
 /** Sky colours, top to bottom, as sRGB hex. The shader mixes in sRGB, the same space fog mixes in. */
 export const SKY_COLOURS = {
-  // A Sri Lankan evening, kept to two ideas: whitish blue overhead, warm white, then orange at the horizon.
-  top: 0xd6e4f1,
-  high: 0xfdf1e4,
-  mid: 0xffd09c,
-  low: 0xffa85c,
-  glow: 0xffe4b5,
+  // A bright, hazy day: a breath of blue overhead, so the clouds still show, fading to white at the horizon.
+  top: 0xdde8f2,
+  high: 0xedf2f6,
+  mid: 0xf8f9fa,
+  low: 0xfbfbfa,
+  glow: 0xffffff,
 } as const
 
 const rgb = (hex: number) => new Vector3(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255)
@@ -60,21 +61,22 @@ vec3 skyColour(vec2 frag) {
   c = mix(c, uSkyMid, smoothstep(0.0, 0.42, t));
   c = mix(c, uSkyHigh, smoothstep(0.34, 0.78, t));
   c = mix(c, uSkyTop, smoothstep(0.72, 1.15, t));
-  // The sun has just gone down behind the west coast: a warm bloom low over the port.
+  // A soft brightening low over the port, where the sun stands.
   vec2 d = vec2((uv.x - 0.74) * aspect, (uv.y - uHorizon - 0.02) * 3.2);
   c = mix(c, uGlow, exp(-dot(d, d) * 4.0) * 0.65);
   // Thin, pale streaks of high cloud, drifting west.
   float streak = skyNoise(vec2(uv.x * aspect * 2.0 - uTime * 0.018, t * 5.0))
                * skyNoise(vec2(uv.x * aspect * 5.0 + uTime * 0.026, t * 11.0));
   float upper = smoothstep(-0.1, 0.5, t);
-  c += vec3(0.035, 0.032, 0.028) * (streak - 0.22) * upper;
-  // A slow warm sheen sliding across.
-  c += vec3(0.01, 0.007, 0.003) * sin(uv.x * aspect * 2.6 + t * 1.2 - uTime * 0.22) * upper;
+  c += vec3(0.03, 0.031, 0.033) * (streak - 0.22) * upper;
+  // A slow, faint sheen sliding across.
+  c += vec3(0.006, 0.006, 0.006) * sin(uv.x * aspect * 2.6 + t * 1.2 - uTime * 0.22) * upper;
   return c;
 }
 `
 
-export function createSky(paper: number, reducedMotion: boolean): Sky {
+export function createSky(paper: number, reducedMotion: boolean, tone: Tone = fullColour): Sky {
+  const sky = (hex: number) => rgb(toneHex(tone, hex))
   const uniforms = {
     uTime: { value: 0 },
     uPixelRatio: { value: 1 },
@@ -82,11 +84,11 @@ export function createSky(paper: number, reducedMotion: boolean): Sky {
     uHorizon: { value: 0.8 },
     uResolution: { value: new Vector2(1, 1) },
     uPaper: { value: rgb(paper) },
-    uSkyLow: { value: rgb(SKY_COLOURS.low) },
-    uSkyMid: { value: rgb(SKY_COLOURS.mid) },
-    uSkyHigh: { value: rgb(SKY_COLOURS.high) },
-    uSkyTop: { value: rgb(SKY_COLOURS.top) },
-    uGlow: { value: rgb(SKY_COLOURS.glow) },
+    uSkyLow: { value: sky(SKY_COLOURS.low) },
+    uSkyMid: { value: sky(SKY_COLOURS.mid) },
+    uSkyHigh: { value: sky(SKY_COLOURS.high) },
+    uSkyTop: { value: sky(SKY_COLOURS.top) },
+    uGlow: { value: sky(SKY_COLOURS.glow) },
   }
 
   const material = new ShaderMaterial({
