@@ -75,7 +75,10 @@ page; it does not stop a copied key being used from a script.
 
 ### Limits
 
-600 calls a minute for a production key, 120 for a development key. Over the
+120 calls a minute for a production key, 30 for a development key. The limits
+are low on purpose: the data is published tables that change monthly at most,
+so a client should fetch a table once and keep it (every response carries an
+`ETag`). Over the
 limit: `429 rate_limited` with `Retry-After`. Every keyed response carries
 `RateLimit-Policy` and `X-RateLimit-Limit`.
 
@@ -83,11 +86,21 @@ Two counters enforce it. An exact counter inside each Worker instance refuses
 the call that passes the limit, then the Workers Rate Limiting binding adds
 what it knows about the other instances in the same Cloudflare location. The
 binding alone is too loose: on 2 December 2026 it let about 990 calls through
-on a 120-a-minute key before its first refusal. The limit is still not strict
+on a key then limited to 120 a minute before its first refusal. The limit is still not strict
 worldwide: a caller spread over several instances or locations can exceed it,
 and a window that has just turned over starts again from zero. Neither counter
 reports a combined remaining count, so there is no `X-RateLimit-Remaining` in
 production. The monthly quota is the exact cap.
+
+In front of the Worker, a Cloudflare rate limiting rule on the zone
+(Security rules, "Rate limit /data, /analysis and the API per IP") blocks any
+address that sends more than 30 requests in 10 seconds to
+`api.developing-country.org`, for 10 seconds. Blocked requests never reach the
+Worker, so they are not billed; they get Cloudflare's own `429` (error 1015),
+not a problem document. The rule lives in the dashboard, not in this
+repository, and shares the zone's one free rule with the site's `/data` and
+`/analysis` pages. Usage alerts for Workers requests (8,000,000) and D1 rows
+written (25,000,000) go to the team address.
 
 The numbers live in two places that a test keeps equal:
 `apps/explore/wrangler.jsonc` (`ratelimits`) and
@@ -244,7 +257,7 @@ Both take effect within a minute (the key cache).
   not, so a leaked or revoked key cannot spend the organisation's month.
 - **Warning emails** to the organisation's contact at 80% and 100%, once each
   per month (`dev_quota_notice`).
-- **Calls without a valid key** are limited to 60 a minute per caller address
+- **Calls without a valid key** are limited to 20 a minute per caller address
   (`API_RATE_ANON`). The address is used for the count only and is not stored.
 - **Bot check** on organisation registration: Cloudflare Turnstile, off until
   `TURNSTILE_SITE_KEY` (a var) and `TURNSTILE_SECRET_KEY` (a secret) are set.
