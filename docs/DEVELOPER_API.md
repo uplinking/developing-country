@@ -92,6 +92,16 @@ and a window that has just turned over starts again from zero. Neither counter
 reports a combined remaining count, so there is no `X-RateLimit-Remaining` in
 production. The monthly quota is the exact cap.
 
+In front of the Worker, a Cloudflare rate limiting rule on the zone
+(Security rules, "Rate limit /data, /analysis and the API per IP") blocks any
+address that sends more than 30 requests in 10 seconds to
+`api.developing-country.org`, for 10 seconds. Blocked requests never reach the
+Worker, so they are not billed; they get Cloudflare's own `429` (error 1015),
+not a problem document. The rule lives in the dashboard, not in this
+repository, and shares the zone's one free rule with the site's `/data` and
+`/analysis` pages. Usage alerts for Workers requests (8,000,000) and D1 rows
+written (25,000,000) go to the team address.
+
 The numbers live in two places that a test keeps equal:
 `apps/explore/wrangler.jsonc` (`ratelimits`) and
 `apps/explore/src/worker/developer/limits.ts`.
