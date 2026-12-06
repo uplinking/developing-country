@@ -57,6 +57,9 @@ export interface Env {
   API_RATE_DEV?: RateLimitBinding
   // Calls without a valid key, per caller address.
   API_RATE_ANON?: RateLimitBinding
+  // Public CSV export (/api/tables): cache misses per caller address. The number
+  // must match TABLE_BUILD_LIMIT in src/worker/tableExport.ts.
+  TABLES_RATE?: RateLimitBinding
   // Cloudflare Turnstile for organisation registration. Both unset: no check.
   TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string

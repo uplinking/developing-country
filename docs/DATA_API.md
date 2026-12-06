@@ -48,6 +48,15 @@ days, for example `?report_date.gte=2026-11-01&report_date.lte=2026-11-14`.
 The export uses the same bounded select as the MCP `query_data` tool. It
 returns up to 50,000 rows; larger results return `413` and ask for a filter.
 
+## Rate limit
+
+Responses are cached at the edge for an hour, one entry per table and filter
+set, and a cached response is never limited. Requests the cache cannot answer
+(a table or filter combination nobody has fetched in the last hour) are limited
+to 60 a minute per caller address; past that the API returns `429` with a
+`Retry-After` header. Fetching every table once fits within the limit. To slice
+one table many ways, download it whole and filter locally.
+
 ## Examples
 
 Both were run, as written, against a local development server

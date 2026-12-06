@@ -18,6 +18,7 @@ import {
   type IndicatorScalar,
 } from '@developing-country/datasets'
 import type { JsonObject, JsonValue } from '@developing-country/domain/json'
+import type { RateLimitBinding } from './developer/adapters'
 import { ApiError } from './errors'
 import { catalogEntries, type CatalogEntry } from './ontology'
 import { EXPORT_MAX_ROWS, queryData, type QueryTableResult } from './queryData'
@@ -247,9 +248,61 @@ function errorResponse(error: ApiError): Response {
  */
 export const TABLE_CACHE_CONTROL = 'public, max-age=300, s-maxage=3600'
 
+/**
+ * Table builds one caller address may cause a minute. Only cache misses count: a table
+ * someone already fetched is answered from the edge cache with no limit, so a class
+ * behind one address downloading the same file never sees a refusal. A script walking
+ * every table once fits (there are about 150); one that varies filters to defeat the
+ * cache is slowed to this rate. Matches the TABLES_RATE binding in wrangler.jsonc.
+ */
+export const TABLE_BUILD_LIMIT = { limit: 60, windowSeconds: 60 } as const
+
+/** Answers whether this caller address may build one more table now. */
+export type TableLimiter = (address: string) => Promise<boolean>
+
+/**
+ * Exact counter within this isolate first, then the binding for the other isolates in the
+ * same Cloudflare location (the binding alone lags well behind a burst; see
+ * developer/adapters.ts). A limiter fault lets the download through.
+ */
+export function makeTableLimiter(binding: RateLimitBinding | undefined, now: () => number = Date.now): TableLimiter {
+  const windows = new Map<string, { window: number; count: number }>()
+  return async (address) => {
+    const { limit, windowSeconds } = TABLE_BUILD_LIMIT
+    const window = Math.floor(now() / (windowSeconds * 1000))
+    const current = windows.get(address)
+    const used = current && current.window === window ? current.count + 1 : 1
+    windows.set(address, { window, count: used })
+    if (windows.size > 10_000) windows.clear()
+    if (used > limit) return false
+    if (!binding) return true
+    try {
+      return (await binding.limit({ key: address })).success
+    } catch (error) {
+      console.error('table_rate_limit_failed', error)
+      return true
+    }
+  }
+}
+
+function rateLimitedResponse(): Response {
+  const { limit, windowSeconds } = TABLE_BUILD_LIMIT
+  return new Response(JSON.stringify({
+    error: 'rate_limited',
+    limit,
+    window_seconds: windowSeconds,
+    hint: `This address asked for more than ${limit} new tables or filter combinations in a minute. Tables fetched before are still served. Wait a minute and retry, or fetch whole tables and filter locally.`,
+  }), {
+    status: 429,
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': String(windowSeconds) },
+  })
+}
+
 type TableCacheOptions = {
   ctx?: Pick<ExecutionContext, 'waitUntil'>
   cache?: Pick<Cache, 'match' | 'put'> | null
+  /** Limits cache misses per caller address. Omitted: no limit (tests, local tools). */
+  limiter?: TableLimiter
 }
 
 function defaultCache(): Cache | null {
@@ -272,6 +325,9 @@ export async function serveTables(request: Request, env: Env, path: string, opti
   const cache = options.cache === undefined ? defaultCache() : options.cache
   const cacheKey = new Request(tableCacheKey(url, path), { method: 'GET' })
   const hit = cache ? await cache.match(cacheKey) : undefined
+  if (!hit && options.limiter && !(await options.limiter(request.headers.get('cf-connecting-ip') ?? 'unknown'))) {
+    return rateLimitedResponse()
+  }
   const response = hit ?? (await buildTableResponse(env, path, url))
   if (!hit && cache && response.status === 200) {
     const stored = cache.put(cacheKey, response.clone())
