@@ -30,7 +30,7 @@
 // Auth (Better Auth session cookie / MCP OAuth token, or dev header) is applied
 // inside api.ts / mcp.ts. See docs/AUTH_SETUP.md and docs/MCP.md.
 
-import { serveTables } from './tableExport'
+import { makeTableLimiter, serveTables, type TableLimiter } from './tableExport'
 import { serveScheduledData } from './scheduledData'
 import type { Env } from './types'
 import { serveTile } from './tiles'
@@ -46,6 +46,13 @@ import { OPENAI_APPS_CHALLENGE_PATH, openaiAppsChallenge } from './openaiChallen
 import { apiHostResponse, serveDeveloperApi, serveV1 } from './developer/compose'
 
 export { MapSession }
+
+/** One table limiter per isolate, so its exact counter survives across requests. */
+let tables: { binding: Env['TABLES_RATE']; limiter: TableLimiter } | undefined
+function tableLimiter(env: Env): TableLimiter {
+  if (!tables || tables.binding !== env.TABLES_RATE) tables = { binding: env.TABLES_RATE, limiter: makeTableLimiter(env.TABLES_RATE) }
+  return tables.limiter
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -128,7 +135,7 @@ export default {
     if (path === '/v1' || path.startsWith('/v1/')) return serveV1(req, env, ctx)
     if (path.startsWith('/api/developer/')) return serveDeveloperApi(req, env)
     if (path.startsWith('/api/datasets/')) return serveScheduledData(req, env, path)
-    if (path === '/api/tables' || path.startsWith('/api/tables/')) return serveTables(req, env, path, { ctx })
+    if (path === '/api/tables' || path.startsWith('/api/tables/')) return serveTables(req, env, path, { ctx, limiter: tableLimiter(env) })
     if (path.startsWith('/api/')) return handleApi(req, env, ctx)
 
     const cors =
