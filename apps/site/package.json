@@ -16,7 +16,7 @@
     "seed:runtime": "bun scripts/build-runtime-seed.ts",
     "data:catalog": "bun scripts/build-dataset-catalog.ts",
     "data:catalog:local": "bun run data:catalog && bun scripts/upload-dataset-catalog.ts --local",
-    "data:catalog:upload:remote": "bun run data:catalog && bun scripts/upload-dataset-catalog.ts --remote",
+    "data:catalog:upload:remote": "bun run data:catalog && env -u CLOUDFLARE_ACCOUNT_ID -u CLOUDFLARE_API_TOKEN bun scripts/upload-dataset-catalog.ts --remote",
     "content:sync-notes:remote": "bun scripts/sync-remote-dataset-notes.ts",
     "seed:validate": "bun ../../packages/datasets/scripts/build-registry.ts --check && bun scripts/sync-dataset-notes.ts --check && bun scripts/build-runtime-seed.ts --check && bun scripts/build-dataset-catalog.ts --check && emdash seed seed/seed.json --validate && bun scripts/validate-publication-seed.ts",
     "db:migrate:local": "env -u CLOUDFLARE_ACCOUNT_ID -u CLOUDFLARE_API_TOKEN bun scripts/migrate.ts --local",
