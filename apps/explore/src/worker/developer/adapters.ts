@@ -35,7 +35,7 @@ export function makeMemoryLimiter(now: () => number, limits: Record<EnvironmentK
  * The production limiter: the in-memory counter first, then the binding.
  *
  * Measured on the live API on 2 December 2026, the binding alone let about 990
- * calls through on a 120-a-minute key before its first refusal: its counts are
+ * calls through on a key then limited to 120 a minute before its first refusal: its counts are
  * approximate and catch up in the background. The counter refuses the call that
  * passes the limit within this isolate; the binding still adds what it knows
  * about the other isolates in the same Cloudflare location.

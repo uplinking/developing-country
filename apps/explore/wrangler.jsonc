@@ -67,10 +67,13 @@
   // These counters are approximate and lag well behind a burst, so the Worker
   // asks its own exact per-instance counter first (developer/adapters.ts).
   "ratelimits": [
-    { "name": "API_RATE_LIVE", "namespace_id": "2601", "simple": { "limit": 600, "period": 60 } },
-    { "name": "API_RATE_DEV", "namespace_id": "2602", "simple": { "limit": 120, "period": 60 } },
+    { "name": "API_RATE_LIVE", "namespace_id": "2601", "simple": { "limit": 120, "period": 60 } },
+    { "name": "API_RATE_DEV", "namespace_id": "2602", "simple": { "limit": 30, "period": 60 } },
     // Calls without a valid key, per caller address.
-    { "name": "API_RATE_ANON", "namespace_id": "2603", "simple": { "limit": 60, "period": 60 } }
+    { "name": "API_RATE_ANON", "namespace_id": "2603", "simple": { "limit": 20, "period": 60 } },
+    // Public CSV export (/api/tables): tables built (cache misses) per caller address.
+    // Must match TABLE_BUILD_LIMIT in src/worker/tableExport.ts.
+    { "name": "TABLES_RATE", "namespace_id": "2604", "simple": { "limit": 60, "period": 60 } }
   ],
   // Verification email for the developer portal (Cloudflare Email Sending).
   "send_email": [{ "name": "EMAIL" }],

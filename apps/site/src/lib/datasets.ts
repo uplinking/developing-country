@@ -190,6 +190,8 @@ export function datasetMeta(catalog: DatasetCatalog, id: DatasetId) {
     reuse: datasetReuseTermsFor(id),
     themes: note.themeIds.map(publicDataTheme),
     version,
+    /** The default chart as rows, for Indicator Tables that have a table file; else null. */
+    figures: catalog.figures[id] ?? null,
     sources: version.sourceIds.map((sourceId) => {
       const source = catalog.sources.find((candidate) => candidate.id === sourceId)
       if (!source) throw new Error(`Missing source ${sourceId} for ${id}`)

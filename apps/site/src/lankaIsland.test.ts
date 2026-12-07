@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { Color, SRGBColorSpace } from 'three'
+import { lookAt, monochrome, toneFor } from './lib/lankaIsland/mono'
 import { DRAG_LIMIT, SPILL_LIP, SPILL_SCROLL, SPILL_SPEED, elephantPose, islandYaw, spillProgress, spillRows, spillThin, spillWet } from './lib/lankaIsland/render'
 import { ISLAND, RIVER_MOUTH, SPILL_DEPTH, WATER_LEVEL, buildLankaIsland, frontEdge, sceneTransferables } from './lib/lankaIsland/scene'
 
@@ -164,5 +166,29 @@ describe('Lanka island motion', () => {
     expect(wetShare(0.97)).toBeGreaterThan(0) // the last of a strand is still single drops
     // Half a second of flow later, every gap and drop is SPILL_SPEED / 2 rows further down.
     for (let drop = 0; drop < 60; drop++) expect(spillWet(0.6, 0.3, drop + SPILL_SPEED / 2, 0.5)).toBe(spillWet(0.6, 0.3, drop, 0))
+  })
+})
+
+describe('the island through the day', () => {
+  test('full colour from noon to four, indigo either side, navy through the night', () => {
+    const at = (hours: number[]) => hours.map(lookAt)
+    expect(at([12, 13.5, 15.9])).toEqual(['colour', 'colour', 'colour'])
+    expect(at([16, 18.9, 6, 11.9])).toEqual(['dusk', 'dusk', 'dusk', 'dusk'])
+    expect(at([19, 23.5, 0, 5.9])).toEqual(['night', 'night', 'night', 'night'])
+    expect(lookAt(24 + 13)).toBe(lookAt(13))
+  })
+
+  test('only the one-colour looks recolour the island', () => {
+    const green = () => new Color().setHex(0x268a4c, SRGBColorSpace)
+    expect(toneFor('colour')(green()).getHex(SRGBColorSpace)).toBe(0x268a4c)
+    expect(toneFor('dusk')(green()).getHex(SRGBColorSpace)).not.toBe(0x268a4c)
+    expect(toneFor('night')(green()).getHex(SRGBColorSpace)).not.toBe(toneFor('dusk')(green()).getHex(SRGBColorSpace))
+  })
+
+  test('a monochrome keeps light things lighter than dark ones', () => {
+    const tone = monochrome(0x4f46c8)
+    const luma = (hex: number) => { const c = tone(new Color().setHex(hex, SRGBColorSpace)); return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+    expect(luma(0xf6f8f6)).toBeGreaterThan(luma(0x97cc48))
+    expect(luma(0x97cc48)).toBeGreaterThan(luma(0x1d6e45))
   })
 })

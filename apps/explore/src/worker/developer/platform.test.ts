@@ -1,7 +1,7 @@
 // Teams, audit, terms, dataset rules, quotas, request log and the bot check.
 import { describe, expect, test } from 'bun:test'
 import { makeBotCheck, makeQuotaNotifier } from './adapters'
-import { DEFAULT_MONTHLY_QUOTA, PORTAL_LIMITS, TERMS_VERSION } from './limits'
+import { ANONYMOUS_LIMIT, DEFAULT_MONTHLY_QUOTA, PORTAL_LIMITS, TERMS_VERSION } from './limits'
 import type { Mail } from './ports'
 import { bearer, makeKit, register, unverified, verified } from '../testing/developerKit'
 
@@ -324,9 +324,10 @@ describe('calls without a key', () => {
     const key = await (await register(kit)).key('production')
     const from = (ip: string, headers: Record<string, string> = {}) => kit.api('/v1/datasets', { headers: { 'CF-Connecting-IP': ip, ...headers } })
     const statuses: number[] = []
-    for (let n = 0; n < 62; n++) statuses.push((await from('203.0.113.9')).status)
-    expect(statuses.slice(0, 60).every((status) => status === 401)).toBe(true)
-    expect(statuses.slice(60)).toEqual([429, 429])
+    const { limit } = ANONYMOUS_LIMIT
+    for (let n = 0; n < limit + 2; n++) statuses.push((await from('203.0.113.9')).status)
+    expect(statuses.slice(0, limit).every((status) => status === 401)).toBe(true)
+    expect(statuses.slice(limit)).toEqual([429, 429])
     expect((await from('203.0.113.9', { Authorization: 'Bearer dc_live_aaaaaaaaaaaa_' + 'A'.repeat(32) })).status).toBe(429)
     expect((await from('198.51.100.7')).status).toBe(401)
     expect((await from('203.0.113.9', { Authorization: `Bearer ${key.secret}` })).status).toBe(200)
