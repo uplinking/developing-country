@@ -45,6 +45,20 @@ describe('R2-backed dataset catalogue', () => {
     expect(() => parseDatasetCatalog(withStray, expectedIds)).toThrow('not a registered dataset')
   })
 
+  test('carries each Indicator Table\'s default chart as rows for its page', () => {
+    const catalog = parseDatasetCatalog(catalogJson, expectedIds)
+    const population = catalog.figures['population-estimates-district']
+    expect(population?.columns.map((column) => column.field)).toEqual(['geography_name', 'population'])
+    expect(population?.rows.find((row) => row[0] === 'Colombo')?.[1]).toBeGreaterThan(2_000_000)
+    // Map-only datasets have no table to state.
+    expect(catalog.figures.attractions).toBeUndefined()
+    expect(parseDatasetCatalog({ ...catalogJson, figures: undefined }, expectedIds).figures).toEqual({})
+    const ragged = { ...catalogJson, figures: { ...catalogJson.figures, 'population-estimates-district': { ...population, rows: [['Colombo']] } } }
+    expect(() => parseDatasetCatalog(ragged, expectedIds)).toThrow('one value per column')
+    const stray = { ...catalogJson, figures: { stray: population } }
+    expect(() => parseDatasetCatalog(stray, expectedIds)).toThrow('not a registered dataset')
+  })
+
   test('verifies the immutable object bytes before parsing them', async () => {
     const catalog = await readDatasetCatalog(store(bytes), DATASET_CATALOG_POINTER, expectedIds)
     expect(catalog.country).toBe('LK')

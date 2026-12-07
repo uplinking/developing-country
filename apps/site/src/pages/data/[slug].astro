@@ -7,6 +7,7 @@ import SiteLayout from '../../layouts/SiteLayout.astro'
 import { articleFields } from '../../lib/content'
 import { loadSiteDatasetCatalog } from '../../lib/datasetCatalogCloudflare'
 import { datasetDownload, datasetExploreUrl, datasetMeta, isDatasetId, resolveDatasetPreviewUrl } from '../../lib/datasets'
+import { datasetStructuredData, figureHeading, formatFigure, isNumericColumn, jsonLd, sourcePublishers } from '../../lib/datasetFigures'
 
 const slug = decodeSlug(Astro.params.slug)
 if (!slug) return Astro.rewrite('/404')
@@ -33,6 +34,21 @@ const checked = new Date(dataset.version.refreshedAt).toLocaleDateString('en-GB'
   day: '2-digit', month: 'long', year: 'numeric',
 })
 const recordCount = dataset.version.rowCount?.toLocaleString('en-GB')
+const figures = dataset.figures
+const publishers = sourcePublishers(dataset.sources)
+const structuredData = datasetStructuredData({
+  path: `/data/${slug}`,
+  title: data.title,
+  description: seo.description || data.dek || dataset.title,
+  publisherName: dataset.publisher.name,
+  licenceUrl: dataset.reuse.licence?.url ?? dataset.reuse.terms_url,
+  versionId: dataset.version.versionId,
+  refreshedAt: dataset.version.refreshedAt,
+  vintage: dataset.version.vintage,
+  sources: dataset.sources,
+  download,
+  figures,
+})
 ---
 
 <SiteLayout
@@ -44,6 +60,7 @@ const recordCount = dataset.version.rowCount?.toLocaleString('en-GB')
   modifiedTime={data.updatedAt.toISOString()}
   content={{ collection: 'articles', id: data.id, slug }}
 >
+  <script is:inline slot="head" type="application/ld+json" set:html={jsonLd(structuredData)} />
   <article class="page-shell dataset-note">
     <header class="dataset-note__header">
       <a class="dataset-note__back" href="/data">← All data notes</a>
@@ -91,6 +108,41 @@ const recordCount = dataset.version.rowCount?.toLocaleString('en-GB')
         </div>
       )}
     </section>
+
+    {figures && (
+      <section class="dataset-note__figures" aria-labelledby="dataset-figures-title">
+        <header>
+          <h2 id="dataset-figures-title">{figures.title}</h2>
+          <p>{figures.description}</p>
+        </header>
+        <div class="dataset-note__figures-table" tabindex="0" role="region" aria-labelledby="dataset-figures-title">
+          <table>
+            <thead>
+              <tr>{figures.columns.map((column) => <th scope="col" class={isNumericColumn(column) ? 'is-number' : undefined}>{figureHeading(column)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {figures.rows.map((row) => (
+                <tr>
+                  {row.map((cell, index) => {
+                    const column = figures.columns[index]!
+                    const text = formatFigure(cell, column)
+                    return index === 0
+                      ? <th scope="row">{text}</th>
+                      : <td class={isNumericColumn(column) ? 'is-number' : undefined}>{text}</td>
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="dataset-note__figures-source">
+          Source: {publishers.join('; ')}, via developing-country.org ({dataset.version.vintage}).
+          {figures.truncated
+            ? ` The chart shows ${figures.rows.length.toLocaleString('en-GB')} of ${figures.total.toLocaleString('en-GB')} matching rows; the CSV has every row.`
+            : ' The CSV below has every row and field.'}
+        </p>
+      </section>
+    )}
 
     {download && (
       <section class="dataset-note__download" aria-labelledby="dataset-download-title">

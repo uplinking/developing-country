@@ -432,7 +432,7 @@ const problemResponse = (description: string): JsonObject => ({ description, con
 
 const RESPONSE_HEADERS: JsonObject = {
   ETag: { description: 'Validator of this exact body. Send it back as `If-None-Match` to get `304`. A dataset description carries today’s date in its citation, so its ETag changes daily.', schema: str },
-  'RateLimit-Policy': { description: 'The limit that applies to this key, for example `"per-key";q=600;w=60`.', schema: str },
+  'RateLimit-Policy': { description: 'The limit that applies to this key, for example `"per-key";q=120;w=60`.', schema: str },
   'X-RateLimit-Limit': { description: 'Calls allowed per minute for this key.', schema: { type: 'integer' } },
   'X-Request-Id': { description: 'Quote this when reporting a problem.', schema: str },
   Link: { description: 'RFC 8288 links: `next`, `prev`, `describedby`, `license` or `terms-of-service`.', schema: str },

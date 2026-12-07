@@ -1,15 +1,17 @@
-// Free limits. The per-minute numbers must match the `ratelimits` bindings in
+// Free limits, kept low on purpose: the data is published tables that change
+// monthly at most, so a well-behaved client fetches a table once and keeps it.
+// The per-minute numbers must match the `ratelimits` bindings in
 // wrangler.jsonc (a test compares them): the binding enforces, this file tells.
 
 import type { EnvironmentKind } from './keys'
 
 export const RATE_LIMITS = {
-  production: { limit: 600, windowSeconds: 60 },
-  development: { limit: 120, windowSeconds: 60 },
+  production: { limit: 120, windowSeconds: 60 },
+  development: { limit: 30, windowSeconds: 60 },
 } as const satisfies Record<EnvironmentKind, { limit: number; windowSeconds: 10 | 60 }>
 
 /** Calls with no valid key, per caller address. Matches the API_RATE_ANON binding. */
-export const ANONYMOUS_LIMIT = { limit: 60, windowSeconds: 60 } as const
+export const ANONYMOUS_LIMIT = { limit: 20, windowSeconds: 60 } as const
 
 /** Free calls per organisation per calendar month (UTC), unless the owner view sets another figure. */
 export const DEFAULT_MONTHLY_QUOTA = 1_000_000

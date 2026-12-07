@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { serveTables, tableCacheKey, toCsv, listTables, TABLE_CACHE_CONTROL } from './tableExport'
+import { makeTableLimiter, serveTables, tableCacheKey, toCsv, listTables, TABLE_BUILD_LIMIT, TABLE_CACHE_CONTROL, type TableLimiter } from './tableExport'
 import type { Env } from './types'
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public', import.meta.url))
@@ -160,6 +160,74 @@ describe('table export edge cache', () => {
     expect((await cachedGet('/api/tables/no-such-table.csv', cache)).status).toBe(404)
     expect((await cachedGet('/api/tables/ccpi-monthly.csv?not_a_field=1', cache)).status).toBe(400)
     expect(cache.store.size).toBe(0)
+  })
+})
+
+describe('table export rate limit', () => {
+  function memoryCache() {
+    const store = new Map<string, Response>()
+    return {
+      store,
+      async match(key: Request) {
+        return store.get(key.url)?.clone()
+      },
+      async put(key: Request, response: Response) {
+        store.set(key.url, response)
+      },
+    }
+  }
+
+  function limitedGet(path: string, limiter: TableLimiter, cache = memoryCache(), address = '203.0.113.7') {
+    const request = new Request(`https://explore.developing-country.org${path}`, { headers: { 'CF-Connecting-IP': address } })
+    return serveTables(request, env(), new URL(`https://x${path}`).pathname, { cache, limiter })
+  }
+
+  test('refuses an address past the limit with 429, Retry-After and CORS', async () => {
+    const limiter = makeTableLimiter(undefined, () => 0)
+    for (let i = 0; i < TABLE_BUILD_LIMIT.limit; i++) expect(await limiter('203.0.113.7')).toBe(true)
+    const refused = await limitedGet('/api/tables/ccpi-monthly.csv', limiter)
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get('Retry-After')).toBe(String(TABLE_BUILD_LIMIT.windowSeconds))
+    expect(refused.headers.get('Access-Control-Allow-Origin')).toBe('*')
+    expect(refused.headers.get('Cache-Control')).toBe('no-store')
+    expect((await refused.json()).error).toBe('rate_limited')
+  })
+
+  test('counts each address on its own and resets each window', async () => {
+    let clock = 0
+    const limiter = makeTableLimiter(undefined, () => clock)
+    for (let i = 0; i < TABLE_BUILD_LIMIT.limit; i++) await limiter('a')
+    expect(await limiter('a')).toBe(false)
+    expect(await limiter('b')).toBe(true)
+    clock = TABLE_BUILD_LIMIT.windowSeconds * 1000
+    expect(await limiter('a')).toBe(true)
+  })
+
+  test('serves a cached table even to a limited address', async () => {
+    const cache = memoryCache()
+    const open = makeTableLimiter(undefined, () => 0)
+    expect((await limitedGet('/api/tables/ccpi-monthly.csv', open, cache)).status).toBe(200)
+    const exhausted: TableLimiter = async () => false
+    const repeat = await limitedGet('/api/tables/ccpi-monthly.csv', exhausted, cache)
+    expect(repeat.status).toBe(200)
+    expect(repeat.headers.get('Content-Type')).toContain('text/csv')
+    expect((await limitedGet('/api/tables/ccpi-monthly.csv?year.gte=2024', exhausted, cache)).status).toBe(429)
+  })
+
+  test('asks the binding after its own counter, and lets the call through if the binding fails', async () => {
+    const keys: string[] = []
+    const refusing = makeTableLimiter({ limit: async ({ key }) => (keys.push(key), { success: false }) }, () => 0)
+    expect(await refusing('a')).toBe(false)
+    expect(keys).toEqual(['a'])
+    const broken = makeTableLimiter({ limit: async () => { throw new Error('down') } }, () => 0)
+    expect(await broken('a')).toBe(true)
+  })
+
+  test('wrangler.jsonc binds the same limit', () => {
+    const config = readFileSync(fileURLToPath(new URL('../../wrangler.jsonc', import.meta.url)), 'utf8')
+    const line = config.split('\n').find((text) => text.includes('"TABLES_RATE"'))
+    expect(line).toContain(`"limit": ${TABLE_BUILD_LIMIT.limit}`)
+    expect(line).toContain(`"period": ${TABLE_BUILD_LIMIT.windowSeconds}`)
   })
 })
 

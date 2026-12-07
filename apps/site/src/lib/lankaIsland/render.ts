@@ -19,6 +19,7 @@ import {
   WebGLRenderer,
 } from 'three'
 import { CLIFF_Z, FALLS_X, ISLAND, SPILL_DEPTH, WATER_LEVEL, createNoise, type Animal, type AnimalPart, type IslandScene, type VoxelLayer } from './scene'
+import { fullColour, type Tone } from './mono'
 import { createSky } from './sky'
 
 /** How far a drag can turn the island either way, in radians. Small, so it always spans the full width. */
@@ -87,9 +88,11 @@ export function elephantPose(kind: AnimalPart['kind'], animal: Pick<Animal, 'dri
 }
 
 interface Options {
-  /** The page colour below the sunset, where the river falls away. */
+  /** The page colour below the sky, where the river falls away. */
   background: number
   reducedMotion: boolean
+  /** Recolours the island, its water and its sky; full colour by default. */
+  tone?: Tone
 }
 
 /**
@@ -105,10 +108,11 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
   renderer.shadowMap.type = PCFSoftShadowMap
   renderer.shadowMap.autoUpdate = false
 
+  const tone = options.tone ?? fullColour
   const scene = new Scene()
   scene.fog = new Fog(options.background, 300, 800)
 
-  const sky = createSky(options.background, options.reducedMotion)
+  const sky = createSky(options.background, options.reducedMotion, tone)
   scene.add(sky.mesh)
   const material = new MeshLambertMaterial({ map: edgeTexture(renderer.capabilities.getMaxAnisotropy()) })
   sky.hazeInto(material)
@@ -122,7 +126,7 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
     for (let i = 0; i < count; i++) {
       m4.makeTranslation(layer.positions[i * 3] + 0.5, layer.positions[i * 3 + 1] + 0.5, layer.positions[i * 3 + 2] + 0.5)
       instanced.setMatrixAt(i, m4)
-      instanced.setColorAt(i, colour.setRGB(layer.colors[i * 3], layer.colors[i * 3 + 1], layer.colors[i * 3 + 2], SRGBColorSpace))
+      instanced.setColorAt(i, tone(colour.setRGB(layer.colors[i * 3], layer.colors[i * 3 + 1], layer.colors[i * 3 + 2], SRGBColorSpace)))
     }
     instanced.castShadow = castShadow
     instanced.receiveShadow = true
@@ -134,8 +138,8 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
   const falls = mesh(island.falls, false)
   const spill = mesh(island.spill, false)
   spill.frustumCulled = false // its bounds change as rows are revealed
-  // Bright, nearly white clouds with only a breath of warmth, the lightest things in the sky.
-  const blush = new Color().setHex(0xfff6e8, SRGBColorSpace)
+  // Pure white clouds, the lightest things in the sky; their shaded sides set them off the pale sky.
+  const blush = tone(new Color().setHex(0xffffff, SRGBColorSpace))
   const clouds = island.clouds.map((cloud) => {
     const m = mesh(cloud, false)
     for (let i = 0; i < m.count; i++) { m.getColorAt(i, colour); m.setColorAt(i, colour.lerp(blush, 0.6).multiplyScalar(1.3)) }
@@ -164,8 +168,8 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
     }
   }
 
-  // Clear light, barely warm: the gold lives in the sky and clouds, so the land keeps its own colours
-  // instead of going olive under an orange sun. A strong, pale fill keeps shadows coloured, not grey.
+  // Clear light, barely warm, so the land keeps its own colours instead of going olive. A strong,
+  // pale fill keeps shadows coloured, not grey.
   scene.add(new HemisphereLight(0xfffbf2, 0xeae4d8, 2))
   const sun = new DirectionalLight(0xfff1dc, 2.1)
   sun.position.set(40, 190, 230)
@@ -180,7 +184,7 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
 
   /* ---------- moving water: the river, the falls and the spill ---------- */
   const { hash2, hash3, vnoise } = createNoise(7)
-  const srgb = (hex: number) => new Color().setHex(hex, SRGBColorSpace)
+  const srgb = (hex: number) => tone(new Color().setHex(hex, SRGBColorSpace))
   const river = srgb(0x2a92d6), sea = srgb(0x2380c6), light = srgb(0x6cc6f2), foam = srgb(0xeef4f3)
   const fallWhite = srgb(0xf6f8f6), fallLight = srgb(0xc4e0ec), fallBlue = srgb(0x7fb8d8), spillLight = srgb(0xa6d8f6)
   const paintWater = (flow: number) => {
@@ -211,7 +215,7 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
   // shorter fall. Within that, water is hidden wherever a strand has a gap just now, which is what
   // makes the drops fall. Whole water wears the waterfall's moving bands; drops wear their tint.
   const spillTints = Array.from({ length: island.spill.thin.length }, (_, i) =>
-    new Color().setRGB(island.spill.colors[i * 3], island.spill.colors[i * 3 + 1], island.spill.colors[i * 3 + 2], SRGBColorSpace))
+    tone(new Color().setRGB(island.spill.colors[i * 3], island.spill.colors[i * 3 + 1], island.spill.colors[i * 3 + 2], SRGBColorSpace)))
   const gone = new Matrix4().makeScale(0, 0, 0)
   const paintSpill = (flow: number, rows: number) => {
     const p = island.spill.positions
@@ -258,7 +262,7 @@ export function mountIsland(canvas: HTMLCanvasElement, host: HTMLElement, island
     const hfov = 2 * Math.atan(Math.tan(MathUtils.degToRad(camera.fov) / 2) * aspect)
     // A touch narrower than the island, so it always reaches both edges of the page.
     distance = (aspect < 1 ? 64 : 92) / Math.tan(hfov / 2)
-    // Room for the sunset above, and the near shore low enough for the title to stand in front of it.
+    // Room for the sky above, and the near shore low enough for the title to stand in front of it.
     camera.setViewOffset(w, fh, 0, fh * (aspect < 1 ? 0.06 : -0.03), w, h)
     camera.updateProjectionMatrix()
     // Only the far coast takes on the haze; the rest stays crisp, in focus in the clear evening light.

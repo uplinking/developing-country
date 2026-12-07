@@ -203,7 +203,7 @@ export function Reference() {
   "type": "…/developers/reference#problem-rate_limited",
   "title": "Too many requests",
   "status": 429,
-  "detail": "This key is limited to 600 calls every 60 seconds. Wait and retry.",
+  "detail": "This key is limited to 120 calls every 60 seconds. Wait and retry.",
   "instance": "/v1/datasets",
   "code": "rate_limited",
   "request_id": "8f2c…"
