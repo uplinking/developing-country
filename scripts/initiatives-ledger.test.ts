@@ -15,6 +15,20 @@ describe('money ledger', () => {
     expect(r.status).toBe(0)
   })
 
+  test('the dashboard copies carry the same events, totals and sources as the ledger', () => {
+    const page = JSON.parse(readFileSync('apps/explore/public/data/lk-initiatives-page.json', 'utf8'))
+    const { sources } = JSON.parse(readFileSync('apps/explore/public/data/lk-initiatives-sources.json', 'utf8'))
+    const pageLines = new Map<string, any>(page.lines.map((l: any) => [l.id, l]))
+    const totalsOf = (list: any[], byLine: Map<string, any>) =>
+      moneyTotals(list.map((e) => ({ ...e, purpose: byLine.get(e.line_id)?.purpose }))).totals
+    expect(totalsOf(page.events, pageLines)).toEqual(totalsOf(ledger.events, lines))
+    for (const [i, e] of ledger.events.entries()) {
+      expect(page.events[i].id).toBe(e.id)
+      expect(page.events[i].report_count).toBe(e.reports?.length ?? 0)
+      expect(sources[e.id].map((s: any) => s.url)).toEqual(e.sources.map((s: any) => s.url ?? undefined))
+    }
+  })
+
   test('every event has a source, a known line and a known initiative', () => {
     const projects = new Set(ledger.projects.map((p: any) => p.id))
     for (const e of ledger.events) {

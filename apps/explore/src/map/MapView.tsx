@@ -19,7 +19,7 @@ import { formatFeature, formatClimate, formatPopulation } from './featureFormat'
 import { cameraFromDeepLink } from './queryCamera'
 import { loadApiLayer, type ApiLayerContext } from './apiLayers'
 import { isMcpApp } from '../mcpMode'
-import { initialGeoJsonData, loadLazyGeoJson } from './lazyGeoJson'
+import { OnDemandGeoJson, isGroupShown } from './onDemandGeoJson'
 import { sunRays, sunRayAt, sunPositionAt, noonAzimuth } from './sun'
 import type { ApiLayerStatus, ClimateState, FeatureInfo, LngLat, VisibilityState } from '../types'
 import type { JsonFc } from '../shared/stage'
@@ -120,6 +120,12 @@ export default function MapView({
   const readyWaiters = useRef<Array<() => void>>([])
   const flushReady = () => {
     readyRef.current = true
+    // Toggles made while the map was still loading were not applied: catch up.
+    if (mapRef.current) {
+      applyVisibility(mapRef.current, visibilityRef.current)
+      applyClimate(mapRef.current, climateRef.current)
+      applyPopulation(mapRef.current, populationRef.current)
+    }
     const q = readyWaiters.current
     readyWaiters.current = []
     for (const w of q) w()
@@ -282,6 +288,8 @@ export default function MapView({
     // uploaded yet) so they don't spam the console or break the map.
     map.on('error', (e) => {
       const msg = e.error?.message ?? ''
+      // A failed GeoJSON download may be retried by the next toggle.
+      if ('sourceId' in e) onDemandGeoJson(map).failed(String(e.sourceId))
       if (/pmtiles|\.pmtiles|Failed to fetch/i.test(msg)) return
       console.warn('[map]', msg)
     })
@@ -456,7 +464,7 @@ function buildOverlays(
   // registerMapIcons is synchronous (Path2D + canvas), so this ordering holds.
   registerMapIcons(map)
   for (const group of orderedGroups()) {
-    addGroup(map, group)
+    addGroup(map, group, isGroupShown(group, visibility))
     // Climate fills sit just above the relief, under demographics/roads.
     if (group.id === 'hillshade') addClimate(map)
   }
@@ -516,6 +524,8 @@ function addCatchmentHighlight(map: maplibregl.Map) {
 /** Reveal one stop's catchment streets + last-mile ring, or clear (stop === null). */
 function highlightStopCatchment(map: maplibregl.Map, stop: string | null) {
   const s = stop ?? CATCHMENT_NONE
+  // These layers read the coverage source, which is not loaded until needed.
+  if (stop !== null) requestGeoJson(map, 'metro_catchment')
   for (const [id, part] of [
     ['metro-hl-last', 'lastmile'],
     ['metro-hl-10', 'walk10'],
@@ -531,13 +541,7 @@ function applyVisibility(map: maplibregl.Map, visibility: VisibilityState) {
   for (const group of LAYER_GROUPS) {
     if (!isGroupAvailable(group)) continue
     const units = groupUnits(group)
-    if (
-      group.source.type === 'geojson' &&
-      group.source.lazy &&
-      units.some((unit) => visibility[unit.id] ?? unit.defaultVisible)
-    ) {
-      void materializeLazyGroup(map, group)
-    }
+    if (isGroupShown(group, visibility)) requestGeoJson(map, group.id)
     for (const unit of units) {
       const visible = visibility[unit.id] ?? unit.defaultVisible
       for (const id of unit.layerIds) {
@@ -747,20 +751,18 @@ function centerFromQuery(map: maplibregl.Map) {
   map.flyTo({ center: [camera.longitude, camera.latitude], zoom: camera.zoom, duration: 0 })
 }
 
-function addGroup(map: maplibregl.Map, group: LayerGroup) {
+function addGroup(map: maplibregl.Map, group: LayerGroup, shown: boolean) {
   const src = group.source
   if (map.getSource(group.id)) return
 
   if (src.type === 'geojson') {
-    // A default-off multi-megabyte artifact must not compete with the basemap
-    // during first paint. Lazy groups begin empty; applyVisibility materializes
-    // one only after the user (or an explicit embed state) turns it on.
+    // Hidden groups start empty: MapLibre downloads and parses a source's URL as
+    // soon as it is added, even when every layer on it is hidden.
     map.addSource(group.id, {
       type: 'geojson',
-      data: initialGeoJsonData(withBase(src.url), src.lazy === true),
+      data: onDemandGeoJson(map).initialData(group.id, withBase(src.url), shown),
       attribution: group.attribution,
     })
-    if (src.lazy) lazyMaterialized.get(map)?.delete(group.id)
   } else if (src.type === 'api') {
     // Empty for now; loadApiLayers() fills it after fetching the endpoint.
     map.addSource(group.id, {
@@ -795,28 +797,23 @@ function addGroup(map: maplibregl.Map, group: LayerGroup) {
   }
 }
 
-const lazyMaterialized = new WeakMap<maplibregl.Map, Set<string>>()
+const onDemandByMap = new WeakMap<maplibregl.Map, OnDemandGeoJson>()
 
-async function materializeLazyGroup(map: maplibregl.Map, group: LayerGroup) {
-  const src = group.source
-  if (src.type !== 'geojson' || !src.lazy) return
-  let loaded = lazyMaterialized.get(map)
-  if (!loaded) {
-    loaded = new Set()
-    lazyMaterialized.set(map, loaded)
+function onDemandGeoJson(map: maplibregl.Map): OnDemandGeoJson {
+  let state = onDemandByMap.get(map)
+  if (!state) {
+    state = new OnDemandGeoJson()
+    onDemandByMap.set(map, state)
   }
-  if (loaded.has(group.id)) return
-  loaded.add(group.id)
-  try {
-    const data = await loadLazyGeoJson(withBase(src.url))
-    // The map can disappear or swap styles while the request is in flight.
-    // Only write when this style still owns the expected GeoJSON source.
-    geoJsonSource(map, group.id)?.setData(data)
-  } catch (error) {
-    loaded.delete(group.id)
-    const message = error instanceof Error ? error.message : String(error)
-    console.warn(`[map] ${group.label} unavailable: ${message}`)
-  }
+  return state
+}
+
+/** Fetch a GeoJSON group's file the first time something needs it. */
+function requestGeoJson(map: maplibregl.Map, groupId: string) {
+  const url = onDemandGeoJson(map).take(groupId)
+  // By URL, not by value: MapLibre then fetches and parses in its worker, so a
+  // multi-megabyte file never blocks the main thread.
+  if (url) geoJsonSource(map, groupId)?.setData(url)
 }
 
 function isApiLayerGroup(group: LayerGroup): group is ApiLayerGroup {
@@ -863,9 +860,12 @@ function wireInteractions(
       highlightStopCatchment(map, group.id === 'metro' && p.kind === 'stop' ? String(p.name) : null)
       clickRef.current?.(formatFeature(group.id, group.label, p, e.lngLat))
     })
-    map.on('mouseenter', layerId, () => (map.getCanvas().style.cursor = 'pointer'))
-    map.on('mouseleave', layerId, () => (map.getCanvas().style.cursor = ''))
   }
+  // One listener for all layers: MapLibre runs a feature query per hover
+  // listener on every mouse move, so one pair per layer adds up.
+  const hoverIds = interactiveLayerIds.map((l) => l.layerId)
+  map.on('mouseenter', hoverIds, () => (map.getCanvas().style.cursor = 'pointer'))
+  map.on('mouseleave', hoverIds, () => (map.getCanvas().style.cursor = ''))
 
   // General click: if nothing higher-priority was hit, read the climate value
   // under the cursor (if a climate layer is showing), else close the sheet.

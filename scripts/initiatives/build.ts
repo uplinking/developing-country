@@ -10,11 +10,14 @@
 //   coverage.json     lk_news articles per week per outlet|lang, and which weeks we have read
 //   overrides.json    human review decisions (aliases, merges, retractions, field fixes)
 // Outputs:
-//   apps/explore/public/data/money.json    the dashboard ledger (projects, lines, events, coverage)
+//   apps/explore/public/data/lk-initiatives.json          the full ledger (projects, lines, events, coverage)
+//   apps/explore/public/data/lk-initiatives-page.json     the same ledger as the dashboard first needs it (./page.ts)
+//   apps/explore/public/data/lk-initiatives-sources.json  the cited reports, loaded when a reader opens or searches
 //   + indicator tables via ./tables.ts
 import { readFile, readdir, writeFile, rename } from 'node:fs/promises'
 import { DELIVERY_STAGES, MONEY_STAGES, INSTRUMENTS, ORIGINS, PURPOSES, BASES } from '../../packages/datasets/src/money'
 import { writeTables } from './tables'
+import { pageLedger, pageSources } from './page'
 
 type Json = Record<string, any>
 const ROOT = 'scripts/initiatives'
@@ -416,7 +419,12 @@ const ledger = {
   },
 }
 
-const outputs = new Map<string, string>([['apps/explore/public/data/lk-initiatives.json', JSON.stringify(ledger) + '\n'], ...await writeTables(ledger)])
+const outputs = new Map<string, string>([
+  ['apps/explore/public/data/lk-initiatives.json', JSON.stringify(ledger) + '\n'],
+  ['apps/explore/public/data/lk-initiatives-page.json', JSON.stringify(pageLedger(ledger)) + '\n'],
+  ['apps/explore/public/data/lk-initiatives-sources.json', JSON.stringify(pageSources(ledger)) + '\n'],
+  ...await writeTables(ledger),
+])
 let stale = 0
 for (const [path, text] of outputs) {
   let prev = ''
