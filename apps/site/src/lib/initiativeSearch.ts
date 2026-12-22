@@ -1,8 +1,8 @@
 /**
  * Search over the initiatives ledger the /dashboard/funding page has already downloaded.
  *
- * The page needs every event to total the money strip, so the full ledger is in memory anyway.
- * Searching it in the browser costs no extra bytes, no requests and no Cloudflare quota.
+ * The page needs every event to total the money strip, so the ledger is in memory anyway. Only the
+ * cited reports are a second download, started when the search box is focused or a query arrives.
  *
  * Matching is word-prefix: every query term must start a word somewhere in the event's text
  * (project name, place, sector, funder, summary, notes, supplier, agency and the titles of the

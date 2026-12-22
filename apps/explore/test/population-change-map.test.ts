@@ -5,7 +5,7 @@ const { formatFeature } = await import('../src/map/featureFormat')
 const { LAYER_GROUPS, groupUnits } = await import('../src/map/layers')
 
 describe('Explorer population-change layer', () => {
-  test('is a default-off lazy district fill in the demographics category', () => {
+  test('is a default-off district fill in the demographics category', () => {
     const group = LAYER_GROUPS.find((candidate) => candidate.id === 'population-change')
     expect(group).toBeDefined()
     expect(group?.category).toBe('demographics')
@@ -14,7 +14,6 @@ describe('Explorer population-change layer', () => {
     expect(group?.source).toEqual({
       type: 'geojson',
       url: '/data/demographics.geojson',
-      lazy: true,
     })
     expect(groupUnits(group!)[0].defaultVisible).toBe(false)
     const paint = JSON.stringify(group?.render[0].paint)

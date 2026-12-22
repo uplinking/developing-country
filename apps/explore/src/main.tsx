@@ -4,6 +4,7 @@ import './index.css'
 import './App.css'
 import { isMcpApp } from './mcpMode'
 import { applyCrawlHint, crawlHint } from './crawlHints'
+import { pendingAuthorization } from './auth/authorization.ts'
 
 const root = document.getElementById('root')!
 
@@ -62,7 +63,6 @@ async function boot() {
     )
     return
   }
-  const { pendingAuthorization } = await import('./auth/authorization.ts')
   const authorization = pendingAuthorization(window.location.search)
   if (authorization) {
     const { default: ConnectFlow } = await import('./auth/ConnectFlow.tsx')

@@ -3,17 +3,21 @@ import SiteLayout from '../../layouts/SiteLayout.astro'
 import LoadingSign from '../../components/LoadingSign.astro'
 import { CANONICAL_EXPLORER_ORIGIN } from '../../lib/explorer'
 
-// The ledger is one JSON published beside the queryable lk-initiative-* tables on the explorer
-// (built by scripts/initiatives/build.ts). Fetched in the browser so the page stays light.
+// The ledger is published beside the queryable lk-initiative-* tables on the explorer (built by
+// scripts/initiatives/build.ts). Fetched in the browser so the page stays light. The reports each
+// event cites are a second file of the same size, fetched when a reader opens a row or searches.
 const explorer = import.meta.env.DEV ? 'http://127.0.0.1:5173' : CANONICAL_EXPLORER_ORIGIN
-const dataUrl = `${explorer}/data/lk-initiatives.json`
+const dataUrl = `${explorer}/data/lk-initiatives-page.json`
+const sourcesUrl = `${explorer}/data/lk-initiatives-sources.json`
 ---
 
 <SiteLayout
   title="Funding dashboard"
   description="What Sri Lanka's public initiatives are, where the money comes from, and what happened to it: announced, approved, contracted and paid, week by week."
 >
-<div class="money wrap" id="money" data-src={dataUrl}>
+  <!-- Start the ledger with the page, not after its script has run. -->
+  <link slot="head" rel="preload" as="fetch" crossorigin="anonymous" href={dataUrl} />
+<div class="money wrap" id="money" data-src={dataUrl} data-sources={sourcesUrl}>
   <header>
     <h1>Funding dashboard</h1>
     <div class="q" id="q" role="group" aria-label="Question"><span class="sw" data-slot="what"></span> from <span class="sw" data-slot="src"></span> in <span class="sw" data-slot="sector"></span> · <span class="sw" data-slot="when"></span></div>
@@ -328,11 +332,19 @@ const EV=D.events.filter(e=>e&&e.id&&typeof e.date==='string'&&e.date.length>=10
 });
 const byId=new Map(EV.map(e=>[e.id,e]));
 
+/* ---------- the cited reports: fetched once, when a row is opened or a search starts ---------- */
+let SOURCES=null, sourcesLoad=null;
+function loadSources(){
+  return sourcesLoad||=fetch($('money').dataset.sources).then(r=>{ if(!r.ok) throw new Error('sources '+r.status); return r.json(); })
+    .then(d=>{ SOURCES=d.sources; INDEX=null; return true; })
+    .catch(error=>{ console.error('money_sources_unavailable',error); sourcesLoad=null; return false; });
+}
+
 /* ---------- search: over the ledger already in memory (src/lib/initiativeSearch.ts) ---------- */
 let INDEX=null;
 function searchIndex(){
   if(!INDEX) INDEX=buildSearchIndex(EV.map(e=>{ const l=L.get(e.line_id), p=l&&P.get(l.project_id);
-    return [e.id,initiativeSearchText(p,l,e,[secLabel(e._sector),STAGE[e.stage],e._short])]; }));
+    return [e.id,initiativeSearchText(p,l,{...e,sources:SOURCES&&SOURCES[e.id]},[secLabel(e._sector),STAGE[e.stage],e._short])]; }));
   return INDEX;
 }
 const byProject=new Map();
@@ -367,7 +379,7 @@ function rangeLabel(r){
 /* ---------- state ---------- */
 const state={what:'all',src:'any',sector:'any',when:'y'+NOWY,custom:null,dom:presetDomain('y'+NOWY),
   split:'none',cur:null,pin:null,playWk:null,playing:false,timer:null,limit:40,open:new Set(),moreCols:new Set(),
-  q:'',match:null,fix:[]};
+  q:'',match:null,fix:[],searching:false};
 const range=()=>state.when==='custom'?state.custom:presetRange(state.when);
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -769,10 +781,18 @@ const quote=s=>'\u201c'+s+'\u201d';
 function setQuery(raw){
   const q=raw.trim().slice(0,200);
   if(q===state.q) return false;
-  const r=q?searchIndex().search(q):{ids:null,corrections:[]};
-  state.q=q; state.match=r.ids; state.fix=r.corrections;
+  state.q=q; runSearch();
   resetView();
   return true;
+}
+function runSearch(){
+  const r=state.q?searchIndex().search(state.q):{ids:null,corrections:[]};
+  state.match=r.ids; state.fix=r.corrections;
+  // Search also reads the titles of the cited reports: run it again once they are here.
+  if(state.q&&!SOURCES){
+    state.searching=true;
+    loadSources().then(ok=>{ state.searching=false; if(ok) runSearch(); render(); });
+  }
 }
 // One history entry per edit: the first change pushes, later keystrokes replace it, so Back
 // returns to the previous search instead of stepping through every letter.
@@ -790,6 +810,7 @@ function applyInput(){
   if(setQuery(fq.value)){ writeUrl(); render(); }
 }
 fq.addEventListener('input',()=>{ fqx.hidden=!fq.value; clearTimeout(deb); deb=setTimeout(applyInput,140); });
+fq.addEventListener('focus',()=>{ loadSources(); });
 fq.addEventListener('blur',()=>{ applyInput(); editing=false; });
 fq.addEventListener('keydown',ev=>{
   if(ev.key!=='Escape'||!fq.value) return;
@@ -817,6 +838,7 @@ function renderFind(inR){
   else if(shown===total) kids.push(h('b',{text:String(total)}),total===1?' event matches':' events match');
   else kids.push(h('b',{text:String(shown)}),' of '+total+' matches in view · ',
     h('button',{type:'button',onclick:widen,text:'Show all'}));
+  if(state.searching) kids.push(' · still searching the reports');
   for(const c of state.fix) kids.push(' · showing ',h('b',{text:c.to}),' for '+c.from);
   note.replaceChildren(...kids);
 }
@@ -838,7 +860,7 @@ if(state.q!==urlQ()){ editing=true; writeUrl(); editing=false; } // tidy the URL
 function rowEl(e,pinIds){
   const open=state.open.has(e.id);
   const hasAmt=e.amount!=null&&!!e.currency;
-  const nrep=Array.isArray(e.reports)?e.reports.length:0;
+  const nrep=e.report_count||0;
   const rev=e.evidence==='reviewed';
   const li=h('li',{class:[open?'open':'',pinIds&&pinIds.has(e.id)?'pinned':''].join(' ').trim()||null});
   const btn=h('button',{type:'button',class:'row','aria-expanded':String(open),'aria-controls':open?domId(e.id):null},
@@ -882,8 +904,20 @@ function detailEl(e){
       x.amount!=null&&x.currency?h('span',{class:'sa',text:fmtAmt(x.amount,x.currency)}):null,
       multi?h('span',{class:'ss',text:x._short||'Funder not named'}):null));
   }
-  const srcs=h('ul',{class:'srcs'}), seen=new Set();
-  for(const s of (e.sources||[])){
+  const srcs=h('ul',{class:'srcs'});
+  if(SOURCES) listSources(srcs,e);
+  else {
+    srcs.append(h('li',{role:'status',text:'Loading the reports…'}));
+    loadSources().then(ok=>{ srcs.replaceChildren(); if(ok) listSources(srcs,e); else srcs.append(h('li',{text:'The reports could not be loaded. Close and open this row to try again.'})); });
+  }
+  const gaps=[e._agg?AGG_WHY:null,e.amount!=null&&e.currency?null:gapAmt(e)[1],e._short?null:gapSrc(e)[1]].filter(Boolean);
+  return h('div',{class:'detail',id:domId(e.id)},track,srcs,
+    e.notes?h('p',{class:'notes',text:e.notes}):null,
+    gaps.length?h('p',{class:'notes gaps',text:gaps.join(' ')}):null);
+}
+function listSources(srcs,e){
+  const seen=new Set();
+  for(const s of (SOURCES[e.id]||[])){
     if(!s||seen.has(s.url||s.title)) continue; seen.add(s.url||s.title);
     const kind=s.kind==='official'?'official':'news';
     const title=s.title||s.url||'Source';
@@ -893,10 +927,6 @@ function detailEl(e){
       s.date?h('span',{class:'dt',text:fmtDY(s.date.slice(0,10))}):null,
       /^https?:\/\//i.test(s.url||'')?h('a',{href:s.url,target:'_blank',rel:'noopener noreferrer',text:title}):h('span',{text:title})));
   }
-  const gaps=[e._agg?AGG_WHY:null,e.amount!=null&&e.currency?null:gapAmt(e)[1],e._short?null:gapSrc(e)[1]].filter(Boolean);
-  return h('div',{class:'detail',id:domId(e.id)},track,srcs.childNodes.length?srcs:null,
-    e.notes?h('p',{class:'notes',text:e.notes}):null,
-    gaps.length?h('p',{class:'notes gaps',text:gaps.join(' ')}):null);
 }
 
 /* ---------- AI hand-off ---------- */
@@ -972,7 +1002,7 @@ render();
   const q = new URLSearchParams(location.search).get('q')
   if (box && q && !box.value) box.value = q
   try {
-    const res = await fetch(root.dataset.src, { headers: { Accept: 'application/json' } })
+    const res = await fetch(root.dataset.src) // same request as the preload in the head, so it is reused
     const type = res.headers.get('content-type') || ''
     if (!res.ok || !type.includes('json')) throw new Error(`ledger ${res.status}`)
     const data = await res.json()

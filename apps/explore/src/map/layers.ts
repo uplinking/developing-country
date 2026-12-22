@@ -44,7 +44,8 @@ export interface SourceInfo {
 }
 
 export type OverlaySource =
-  | { type: 'geojson'; url: string; /** Add an empty source, then fetch only when first shown. */ lazy?: boolean }
+  // Fetched only once a unit of the group is first shown (see map/onDemandGeoJson.ts).
+  | { type: 'geojson'; url: string }
   | { type: 'vector-pmtiles'; file: string }
   | { type: 'raster-dem'; tiles: string; encoding: 'terrarium' }
   // Runtime-fetched from a same-origin API endpoint. MapView adds an empty
@@ -1033,7 +1034,7 @@ export const LAYER_GROUPS: LayerGroup[] = [
     defaultVisible: false,
     interactive: true,
     attribution: '© ESA WorldCover project 2021 · Contains modified Copernicus Sentinel data (2021)',
-    source: { type: 'geojson', url: '/data/land-cover-grid.geojson', lazy: true },
+    source: { type: 'geojson', url: '/data/land-cover-grid.geojson' },
     render: [
       {
         id: 'land-cover-grid-fill',
@@ -1067,7 +1068,7 @@ export const LAYER_GROUPS: LayerGroup[] = [
     defaultVisible: false,
     interactive: true,
     attribution: 'Census 2012 & 2024, Department of Census and Statistics',
-    source: { type: 'geojson', url: '/data/demographics.geojson', lazy: true },
+    source: { type: 'geojson', url: '/data/demographics.geojson' },
     render: [
       {
         id: 'population-change-fill',

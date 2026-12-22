@@ -14,6 +14,9 @@ const base = `${explorer}/data`
   title="Enterprises"
   description="Sri Lanka's companies and the groups that own them: what each does, its sector, revenue and growth, employees, and whether it exports or operates overseas."
 >
+  <!-- Start the two tables the first view needs with the page, not after its script has run. -->
+  <link slot="head" rel="preload" as="fetch" crossorigin="anonymous" href={`${base}/lk-companies.json`} />
+  <link slot="head" rel="preload" as="fetch" crossorigin="anonymous" href={`${base}/lk-company-relationships.json`} />
 <div class="cmap wrap" id="cmap" data-base={base}>
   <header>
     <h1>Enterprises</h1>
@@ -423,7 +426,7 @@ const base = `${explorer}/data`
 .cmap .lensbar{margin:16px 0 2px}
 .cmap .lensbar .lbl{margin-bottom:8px}
 /* scrolling boxes clip at their edges: 4px of inner room (offset by margin) keeps focus rings and shadows whole */
-.cmap .lenses{display:flex;gap:6px;overflow-x:auto;padding:4px 4px 8px;margin:0 -4px;scrollbar-width:thin}
+.cmap .lenses{display:flex;gap:6px;min-height:48px;overflow-x:auto;padding:4px 4px 8px;margin:0 -4px;scrollbar-width:thin}
 .cmap .lenses button{flex:none;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 12px;font:600 13px/1 var(--sans);background:var(--raised);color:var(--ink);border:1px solid var(--ink);border-radius:2px;box-shadow:2px 2px 0 var(--ink);cursor:pointer;white-space:nowrap}
 .cmap .lenses button .n,.cmap .seg button .n,.cmap .buckets button .n{font:500 11px/1 var(--mono);color:var(--dim)}
 .cmap .lenses button:hover{background:var(--teal-tint)}
@@ -1902,8 +1905,9 @@ async function start() {
     // how many companies each ready-made view finds (fixed for the page's lifetime)
     LENS_COUNT = new Map(LENSES.map(l => [l.id, rowsMatching(effectiveFilter(applyLens(l.id))).length]))
     $('fq').value = F.q
-    $('pageload')?.remove()
+    // Draw first, then show: the sections stay hidden until the sign goes, so they appear in place.
     update(true)
+    $('pageload')?.remove()
   } catch (e) {
     const sign = $('pageload')
     if (sign) { sign.classList.add('failed'); sign.querySelector('.ls-text').textContent = 'The enterprise data could not be loaded. Please try again.' }
