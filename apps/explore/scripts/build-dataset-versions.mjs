@@ -56,8 +56,11 @@ export const EXTRA_ARTIFACTS = {
   // build-walk-graph.mjs output; the r2 key graphs/walk/colombo.json is the
   // production copy, this tracked file is the ASSETS mirror graph.ts reads.
   'public/data/walk-colombo.json': 'osm_foot_graph',
-  // scripts/initiatives/build.ts writes the dashboard ledger beside the two tables.
+  // scripts/initiatives/build.ts writes the ledger, and the dashboard's two parts of it,
+  // beside the two tables.
   'public/data/lk-initiatives.json': 'lk-initiative-events',
+  'public/data/lk-initiatives-page.json': 'lk-initiative-events',
+  'public/data/lk-initiatives-sources.json': 'lk-initiative-events',
 }
 
 /**
